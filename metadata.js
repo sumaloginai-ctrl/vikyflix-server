@@ -47,7 +47,7 @@ async function downloadAndCachePoster(remoteUrl, title, year) {
 
   try {
     const key = `${(title || '').toLowerCase()}_${year || ''}`;
-    const hash = crypto.createHash('md5').update(key || remoteUrl).digest('hex');
+    const hash = crypto.createHash('sha256').update(key || remoteUrl).digest('hex');
     const localFile = path.join(POSTERS_DIR, `${hash}.jpg`);
 
     if (fs.existsSync(localFile) && fs.statSync(localFile).size > 200) {

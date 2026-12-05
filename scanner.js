@@ -6,7 +6,7 @@ const { parseTitleAndYear, inspectMediaTracks, getCachedMetadata } = require('./
 const SUPPORTED_EXTENSIONS = ['.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts', '.m2ts', '.wmv', '.mpg', '.mpeg', '.flv', '.3gp', '.ogv', '.divx'];
 
 function generateMovieId(filePath) {
-  return crypto.createHash('md5').update(filePath).digest('hex').substring(0, 12);
+  return crypto.createHash('sha256').update(filePath).digest('hex').substring(0, 12);
 }
 
 function parseSeriesInfo(filePath, filename, rawTitle) {
@@ -139,7 +139,7 @@ function groupSeries(mediaList) {
     if (!item.isSeries) continue;
 
     const seriesKey = item.seriesTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const seriesId = `series_${crypto.createHash('md5').update(seriesKey).digest('hex').substring(0, 10)}`;
+    const seriesId = `series_${crypto.createHash('sha256').update(seriesKey).digest('hex').substring(0, 10)}`;
 
     if (!seriesMap.has(seriesKey)) {
       seriesMap.set(seriesKey, {

@@ -25,6 +25,83 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let inMemoryCache = null;
 let lastFetchTime = 0;
 
+// Catalog persistence safety. The Dec 2 incident wiped a 66k cache down to
+// 530 rows because the file was read while a non-atomic write had truncated
+// it, the parse error was swallowed, and the next sync overwrote the cache
+// with the empty in-memory catalog. Writes are now atomic (temp + rename),
+// the previous good file is kept as .bak, corrupt files are quarantined,
+// and a save that would shrink the catalog by more than 40% is refused.
+const CACHE_BACKUP_FILE = `${CACHE_FILE}.bak`;
+const CACHE_TMP_FILE = `${CACHE_FILE}.tmp`;
+let lastPersistedCount = 0;
+
+function parseCatalogFile(file) {
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!parsed || !Array.isArray(parsed.movies)) throw new Error('missing movies array');
+  return parsed;
+}
+
+// Prefer the main file, but fall back to .bak when the main file is missing,
+// unreadable, empty, or suspiciously smaller than the backup.
+function loadCatalogFromDisk() {
+  let main = null;
+  let backup = null;
+  if (fs.existsSync(CACHE_FILE)) {
+    try {
+      main = parseCatalogFile(CACHE_FILE);
+    } catch (e) {
+      console.warn('[MovieBox] Main cache unreadable:', e.message);
+      try {
+        fs.renameSync(CACHE_FILE, `${CACHE_FILE}.corrupt-${Date.now()}`);
+        console.warn('[MovieBox] Quarantined unreadable cache file.');
+      } catch {}
+    }
+  }
+  if (fs.existsSync(CACHE_BACKUP_FILE)) {
+    try {
+      backup = parseCatalogFile(CACHE_BACKUP_FILE);
+    } catch (e) {
+      console.warn('[MovieBox] Backup cache unreadable:', e.message);
+    }
+  }
+  if (main && backup && main.movies.length < 1000 && backup.movies.length > main.movies.length * 2) {
+    console.warn(`[MovieBox] Main cache has only ${main.movies.length} rows but backup has ${backup.movies.length}; using backup.`);
+    return backup;
+  }
+  return main || backup;
+}
+
+function persistCatalog({ reason = 'save', force = false } = {}) {
+  if (!inMemoryCache || !Array.isArray(inMemoryCache.movies)) return false;
+  const nextCount = inMemoryCache.movies.length;
+  if (!force && lastPersistedCount >= 500 && nextCount < lastPersistedCount * 0.6) {
+    console.error(
+      `[MovieBox] Refused cache save (${reason}): ${nextCount} rows would replace ${lastPersistedCount}. ` +
+      'Existing catalog kept. Pass force after a deliberate reset.'
+    );
+    return false;
+  }
+  try {
+    fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
+    fs.writeFileSync(CACHE_TMP_FILE, JSON.stringify(inMemoryCache), 'utf8');
+    if (fs.existsSync(CACHE_FILE)) {
+      try { if (fs.existsSync(CACHE_BACKUP_FILE)) fs.unlinkSync(CACHE_BACKUP_FILE); } catch {}
+      try { fs.renameSync(CACHE_FILE, CACHE_BACKUP_FILE); } catch {}
+    }
+    fs.renameSync(CACHE_TMP_FILE, CACHE_FILE);
+    lastPersistedCount = nextCount;
+    return true;
+  } catch (e) {
+    console.warn(`[MovieBox] Could not write cache (${reason}):`, e.message);
+    try { if (fs.existsSync(CACHE_TMP_FILE)) fs.unlinkSync(CACHE_TMP_FILE); } catch {}
+    return false;
+  }
+}
+
+async function persistCatalogAsync(options = {}) {
+  return persistCatalog(options);
+}
+
 const AUDIO_LANGS = {
   english: 'English', hindi: 'Hindi', tamil: 'Tamil', telugu: 'Telugu',
   malayalam: 'Malayalam', kannada: 'Kannada', bengali: 'Bengali',
@@ -37,6 +114,20 @@ const AUDIO_LANGS = {
   filipino: 'Filipino', tagalog: 'Filipino', urdu: 'Urdu', dutch: 'Dutch',
   polish: 'Polish', original: 'Original', dual: 'Dual Audio',
   'dual audio': 'Dual Audio'
+};
+
+// The detail API's dubs[] entries carry ISO codes ('en', 'ta', 'ptbr'…).
+// lanName for the original edition is just "Original Audio", so the code is
+// the only reliable way to name the film's ORIGINAL language.
+const DUB_CODE_LANGS = {
+  en: 'English', ta: 'Tamil', te: 'Telugu', hi: 'Hindi', ml: 'Malayalam',
+  kn: 'Kannada', bn: 'Bengali', mr: 'Marathi', pa: 'Punjabi', gu: 'Gujarati',
+  ko: 'Korean', ja: 'Japanese', zh: 'Chinese', cn: 'Chinese',
+  fr: 'French', es: 'Spanish', esla: 'Spanish', pt: 'Portuguese',
+  ptbr: 'Portuguese', ru: 'Russian', ar: 'Arabic', id: 'Indonesian',
+  de: 'German', tr: 'Turkish', th: 'Thai', it: 'Italian',
+  vi: 'Vietnamese', fil: 'Filipino', tl: 'Filipino', tlph: 'Filipino',
+  ur: 'Urdu', fa: 'Persian', nl: 'Dutch', pl: 'Polish'
 };
 
 const TRAILING_LANG_RE = /\b(english|hindi|tamil|telugu|malayalam|kannada|bengali|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|french|german|italian|turkish|russian|arabic|portuguese|filipino|tagalog|indonesian|vietnamese|thai|urdu|dutch|polish)\b\s*$/i;
@@ -71,8 +162,9 @@ function nigerianTitleScore(title) {
 }
 
 try {
-  if (fs.existsSync(CACHE_FILE)) {
-    inMemoryCache = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+  const loadedCache = loadCatalogFromDisk();
+  if (loadedCache) {
+    inMemoryCache = loadedCache;
     lastFetchTime = Date.now();
     globalThis.__purgeLog = [];
     // Purge animation content from the persisted catalog (owner never uses it)
@@ -111,6 +203,7 @@ try {
       }
       inMemoryCache.banners = (inMemoryCache.banners || []).filter(b => { const g = (b.genres || []).join(' ').toLowerCase(); return !(g.includes('animation') || g.includes('anime')); });
       inMemoryCache.total = inMemoryCache.movies.length;
+      lastPersistedCount = inMemoryCache.movies.length;
       if (before !== inMemoryCache.movies.length) {
         console.log(`[MovieBox] Purged ${before - inMemoryCache.movies.length} titles from persisted catalog.`);
         console.log(globalThis.__purgeLog.join(' | '));
@@ -127,7 +220,7 @@ try {
             inMemoryCache.movies = mergedAtLoad;
             inMemoryCache.total = mergedAtLoad.length;
             inMemoryCache.fetchedAt = new Date().toISOString();
-            fs.writeFile(CACHE_FILE, JSON.stringify(inMemoryCache), 'utf8', () => {});
+            persistCatalog({ reason: 'load-merge' });
             console.log(`[MovieBox] Merged ${beforeMerge - mergedAtLoad.length} dub editions at load.`);
           }
         } catch (e) {
@@ -167,7 +260,32 @@ function loadHostCandidates() {
   return null;
 }
 
+const ORIGIN_FILE = path.join(__dirname, 'cache', 'site_origin.json');
+const ORIGIN_TTL_MS = 15 * 60 * 1000;
 let catalogOrigin = null;
+let catalogOriginAt = 0;
+
+function readSavedOrigin() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(ORIGIN_FILE, 'utf8'));
+    return typeof saved.origin === 'string' && /^https?:\/\//.test(saved.origin) ? saved.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveOrigin(origin) {
+  try {
+    fs.mkdirSync(path.dirname(ORIGIN_FILE), { recursive: true });
+    fs.writeFileSync(ORIGIN_FILE, JSON.stringify({ origin, savedAt: new Date().toISOString() }), 'utf8');
+  } catch {}
+}
+
+function invalidateOrigin() {
+  catalogOrigin = null;
+  catalogOriginAt = 0;
+  sessionCache.clear();
+}
 
 async function probeOrigin(origin) {
   const ctrl = new AbortController();
@@ -185,16 +303,30 @@ async function probeOrigin(origin) {
   }
 }
 
-async function siteOrigin() {
-  if (catalogOrigin) return catalogOrigin;
-  const candidates = loadHostCandidates() || DEFAULT_MIRRORS;
-  for (const c of candidates) {
+async function siteOrigin(force = false) {
+  if (!force && catalogOrigin && Date.now() - catalogOriginAt < ORIGIN_TTL_MS) return catalogOrigin;
+  const saved = readSavedOrigin();
+  const candidates = [...new Set([
+    ...(loadHostCandidates() || []),
+    ...DEFAULT_MIRRORS,
+    ...(saved ? [saved] : [])
+  ])].filter(Boolean);
+  // Re-probe the previously working host first so a transient failure does
+  // not permanently downgrade the process to a different mirror.
+  const ordered = catalogOrigin
+    ? [catalogOrigin, ...candidates.filter(c => c !== catalogOrigin)]
+    : candidates;
+  for (const c of ordered) {
     if (await probeOrigin(c)) {
       catalogOrigin = c;
+      catalogOriginAt = Date.now();
+      saveOrigin(c);
+      if (saved !== c) console.log(`[MovieBox] Catalog origin: ${c}`);
       return c;
     }
   }
   catalogOrigin = CATALOG_HOST;
+  catalogOriginAt = Date.now();
   return CATALOG_HOST;
 }
 
@@ -205,14 +337,17 @@ function clientToken() {
 
 function baseHeaders(host, extra = {}) {
   return {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
     'Accept': 'application/json, text/plain, */*',
     'Accept-Language': 'en-US,en;q=0.9',
     'Content-Type': 'application/json',
     'Origin': host,
     'Referer': `${host}/`,
-    'X-Client-Token': clientToken(),
-    'sec-ch-ua': '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+    'x-u-aid': '78ab9e8a-2997-4482-925b-c7b671fb8331',
+    'x-client-info': JSON.stringify({ timezone: 'Asia/Calcutta' }),
+    'x-no-high-risk-restrict': '0',
+    'x-request-lang': 'en',
+    'sec-ch-ua': '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
     'sec-ch-ua-mobile': '?0',
     'sec-ch-ua-platform': '"Windows"',
     'sec-fetch-dest': 'empty',
@@ -220,6 +355,19 @@ function baseHeaders(host, extra = {}) {
     'sec-fetch-site': 'same-origin',
     ...extra
   };
+}
+
+function cleanJwt(value) {
+  try {
+    const decoded = decodeURIComponent(String(value || '')).replace(/^"|"$/g, '');
+    if (decoded.startsWith('{')) {
+      const parsed = JSON.parse(decoded);
+      return String(parsed.token || '');
+    }
+    return decoded;
+  } catch {
+    return String(value || '');
+  }
 }
 
 const sessionCache = new Map();
@@ -231,31 +379,60 @@ async function getSession(host, forceNew = false) {
       headers: baseHeaders(host),
       signal: AbortSignal.timeout(8000)
     });
-    const xUser = res.headers.get('x-user') || '';
+    const xUserRaw = res.headers.get('x-user') || '';
     const setCookie = res.headers.get('set-cookie') || '';
-    const token = xUser || (setCookie.match(/token=([^;]+)/) || [])[1] || '';
-    const cleanCookie = token ? `token=${token}` : '';
-    const entry = { token, cookie: cleanCookie, expiresAt: Date.now() + 2 * 60 * 60 * 1000 };
+    const token = cleanJwt(xUserRaw) || cleanJwt((setCookie.match(/token=([^;]+)/) || [])[1] || '');
+    const entry = {
+      token,
+      xUser: xUserRaw || token,
+      cookie: token ? `token=${token}` : '',
+      expiresAt: Date.now() + 2 * 60 * 60 * 1000
+    };
     sessionCache.set(host, entry);
     return entry;
   } catch (e) {
-    return { token: '', cookie: '', expiresAt: 0 };
+    return { token: '', xUser: '', cookie: '', expiresAt: 0 };
   }
 }
 
 async function bffFetch(url, options = {}, host = new URL(url).origin) {
-  const session = await getSession(host);
-  const headers = baseHeaders(host, {
-    ...(session.token ? { 'X-User': session.token, 'Cookie': session.cookie || `token=${session.token}` } : {}),
-    ...(options.headers || {})
-  });
-  const res = await fetch(url, {
-    ...options,
-    headers,
-    // Hard ceiling on every upstream call: a sick mirror used to hang for
-    // 30-90s, which blocked play start and catalog sync alike.
-    signal: AbortSignal.timeout(12000)
-  });
+  const request = async (targetHost) => {
+    const session = await getSession(targetHost);
+    const headers = baseHeaders(targetHost, {
+      // Search rejects the guest token in X-User/cookie form but accepts it as
+      // a Bearer token; browse endpoints accept either. Send both shapes so
+      // one session works across filter, search, detail and play.
+      ...(session.token ? { 'Authorization': `Bearer ${session.token}`, 'X-User': session.xUser || session.token } : {}),
+      ...(options.headers || {})
+    });
+    const targetUrl = url.startsWith(host) ? targetHost + url.slice(host.length) : url;
+    return fetch(targetUrl, {
+      ...options,
+      headers,
+      // Hard ceiling on every upstream call: a sick mirror used to hang for
+      // 30-90s, which blocked play start and catalog sync alike.
+      signal: AbortSignal.timeout(12000)
+    });
+  };
+
+  let res;
+  try {
+    res = await request(host);
+  } catch (e) {
+    if (host === catalogOrigin) {
+      invalidateOrigin();
+      const next = await siteOrigin(true);
+      if (next && next !== host) res = await request(next);
+    }
+    if (!res) throw e;
+  }
+  // A 5xx from a mirror is usually the mirror, not the request. Re-probe once
+  // and replay on the new origin so a dead domain self-heals mid-session.
+  if (res.status >= 500 && host === catalogOrigin) {
+    invalidateOrigin();
+    const next = await siteOrigin(true);
+    if (next && next !== host) res = await request(next);
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
   return await res.json();
 }
@@ -305,7 +482,7 @@ function mapItem(it) {
     hasResource: Boolean(it.hasResource),
     corner: typeof it.corner === 'string' ? it.corner.trim() : '',
     countryName: it.countryName || '',
-    detailUrl: it.detailPath ? `https://moviebox.ac/moviedetail/${it.detailPath}` : '',
+    detailUrl: it.detailPath ? `${catalogOrigin || CATALOG_HOST}/moviedetail/${it.detailPath}` : '',
     duration: parseInt(it.duration, 10) || 0,
     formattedDuration: (() => {
       const d = parseInt(it.duration, 10) || 0;
@@ -325,10 +502,11 @@ async function fetchMovieBoxCatalog(force = false) {
     await refreshLatestReleases(12);
     return inMemoryCache;
   }
-  if (!inMemoryCache && fs.existsSync(CACHE_FILE)) {
-    try {
-      inMemoryCache = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
-      if (Array.isArray(inMemoryCache.movies)) {
+  if (!inMemoryCache) {
+    const loadedCache = loadCatalogFromDisk();
+    if (loadedCache) {
+      try {
+        inMemoryCache = loadedCache;
         inMemoryCache.movies.forEach(m => {
           if (!m.addedAt) {
             const rts = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
@@ -337,18 +515,21 @@ async function fetchMovieBoxCatalog(force = false) {
           }
         });
         const beforeMerge = inMemoryCache.movies.length;
-      inMemoryCache.movies = mergeDubVersions(inMemoryCache.movies);
-      if (inMemoryCache.movies.length !== beforeMerge) {
-        inMemoryCache.total = inMemoryCache.movies.length;
-        inMemoryCache.fetchedAt = new Date().toISOString();
-        try { fs.writeFileSync(CACHE_FILE, JSON.stringify(inMemoryCache), 'utf8'); } catch (e) {}
-        console.log(`[MovieBox] Merged ${beforeMerge - inMemoryCache.movies.length} dub editions at load.`);
+        inMemoryCache.movies = mergeDubVersions(inMemoryCache.movies);
+        lastPersistedCount = inMemoryCache.movies.length;
+        if (inMemoryCache.movies.length !== beforeMerge) {
+          inMemoryCache.total = inMemoryCache.movies.length;
+          inMemoryCache.fetchedAt = new Date().toISOString();
+          persistCatalog({ reason: 'lazy-load-merge' });
+          console.log(`[MovieBox] Merged ${beforeMerge - inMemoryCache.movies.length} dub editions at load.`);
+        }
+        inMemoryCache.movies = sortCatalogByRecency(inMemoryCache.movies);
+        lastFetchTime = now;
+        console.log(`[MovieBox] Loaded and recency-sorted ${inMemoryCache.movies?.length || 0} movies from disk cache.`);
+      } catch (e) {
+        console.warn('[MovieBox] Could not prepare disk cache:', e.message);
       }
-      inMemoryCache.movies = sortCatalogByRecency(inMemoryCache.movies);
-      }
-      lastFetchTime = now;
-      console.log(`[MovieBox] Loaded and recency-sorted ${inMemoryCache.movies?.length || 0} movies from disk cache.`);
-    } catch (e) {}
+    }
   }
   if (inMemoryCache) {
     // Proactively refresh latest releases in background every 20 minutes
@@ -519,20 +700,35 @@ async function refreshLatestFeed(pageCount = 5) {
 
   let addedCount = 0;
   let updatedCount = 0;
+  let republishedCount = 0;
   for (const section of [{ channelId: 1, subjectType: 1 }, { channelId: 2, subjectType: 2 }]) {
     for (let page = 1; page <= pageCount; page++) {
       let items = [];
-      try {
-        const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/filter`, {
-          method: 'post',
-          body: JSON.stringify({ page, perPage: PAGE_SIZE, channelId: section.channelId, sortBy: 'releaseDate', sortType: 0 })
-        });
-        items = (body && body.data && body.data.items) || [];
-      } catch (e) {
-        break;
+      // Upstream blips must not truncate the publish window — retry once,
+      // then skip the page and keep walking.
+      for (let attempt = 0; attempt < 2 && !items.length; attempt++) {
+        try {
+          const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/filter`, {
+            method: 'post',
+            body: JSON.stringify({ page, perPage: PAGE_SIZE, channelId: section.channelId, sortBy: 'releaseDate', sortType: 0 })
+          });
+          items = (body && body.data && body.data.items) || [];
+        } catch (e) {
+          if (attempt === 0) await new Promise(r => setTimeout(r, 700));
+        }
       }
-      if (!items.length) break;
-      for (const it of items) {
+      if (!items.length) continue;
+      // Be a polite client: a short pause between feed pages keeps the
+      // upstream from throttling us, which used to stall play resolution.
+      await new Promise(r => setTimeout(r, 250));
+      for (let idx = 0; idx < items.length; idx++) {
+        const it = items[idx];
+        // Feed position → publish-recency. This feed IS the source's publish
+        // log (newest publish first, no timestamps anywhere in the API), so
+        // position 0 is "just published" and each row behind it is one slot
+        // older. A minute per slot keeps the client's arrival sort honest.
+        const feedPos = (page - 1) * PAGE_SIZE + idx;
+        const publishTs = Date.now() - feedPos * 60000;
         const m = mapItem(it);
         if (!m || m.subjectType !== section.subjectType) continue;
         const hasArt = typeof m.posterUrl === 'string' && m.posterUrl.startsWith('http');
@@ -542,7 +738,13 @@ async function refreshLatestFeed(pageCount = 5) {
         const previous = existingMap.get(key);
         if (previous) {
           m.addedAt = previous.addedAt || m.addedAt;
-          m.discoveredAt = previous.discoveredAt || Date.now();
+          // In the source's current publish window ⇒ (re)published now.
+          // This is what makes re-uploaded/updated titles (Baththa…) resurface
+          // in New Releases; rows outside the window keep their last stamp
+          // and age out naturally.
+          const bumped = Math.max(publishTs, previous.discoveredAt || 0);
+          if (bumped > (previous.discoveredAt || 0)) republishedCount++;
+          m.discoveredAt = bumped;
           if ((!m.audioVersions || !m.audioVersions.length) && previous.audioVersions?.length) {
             m.audioVersions = previous.audioVersions;
           }
@@ -576,7 +778,7 @@ async function refreshLatestFeed(pageCount = 5) {
     }
   }
 
-  if (!addedCount && !updatedCount) return { addedCount: 0, total: existing.length };
+  if (!addedCount && !updatedCount && !republishedCount) return { addedCount: 0, total: existing.length };
 
   const merged = mergeDubVersions(Array.from(existingMap.values()));
   for (const m of merged) {
@@ -597,13 +799,279 @@ async function refreshLatestFeed(pageCount = 5) {
     };
   }
   lastFetchTime = Date.now();
-  try {
-    await fs.promises.writeFile(CACHE_FILE, JSON.stringify(inMemoryCache), 'utf8');
-    console.log(`[MovieBox] Latest feed synced: ${addedCount} new, ${updatedCount} updated (total: ${sorted.length}).`);
-  } catch (e) {
-    console.warn('[MovieBox] Could not write cache after latest feed:', e.message);
+  if (persistCatalog({ reason: 'publish-window' })) {
+    console.log(`[MovieBox] Publish window synced: ${addedCount} new, ${republishedCount} republished, ${updatedCount} updated (total: ${sorted.length}).`);
+  } else {
+    console.warn('[MovieBox] Publish window kept in memory; cache write was refused.');
   }
   return { addedCount, updatedCount, total: sorted.length };
+}
+
+// Merge freshly mapped titles into the live catalog and persist the result.
+// Shared by the latest-release refresh and the country-partitioned backfill.
+async function mergeCatalogItems(newItems, { origin, reason = 'catalog-merge', label = 'catalog' } = {}) {
+  const existing = Array.isArray(inMemoryCache?.movies) ? inMemoryCache.movies : [];
+  const existingMap = new Map();
+  for (const item of existing) {
+    existingMap.set(String(item.subjectId || item.id), item);
+  }
+
+  const canonicalCardMap = new Map();
+  const yearlessCardMap = new Map();
+  for (const item of existing) {
+    canonicalCardMap.set(canonicalDubKey(item), item);
+    yearlessCardMap.set(yearlessDubKey(item), item);
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  const fingerprint = (m) => JSON.stringify({
+    title: m.title,
+    year: m.year,
+    releaseDate: m.releaseDate,
+    rating: m.rating,
+    posterUrl: m.posterUrl,
+    backdropUrl: m.backdropUrl,
+    description: m.description,
+    genres: m.genres,
+    duration: m.duration,
+    subjectType: m.subjectType,
+    detailPath: m.detailPath,
+    corner: m.corner,
+    countryName: m.countryName,
+    audioVersions: m.audioVersions,
+    hasResource: m.hasResource
+  });
+  for (const item of newItems) {
+    const key = String(item.subjectId || item.id);
+    const previousItem = existingMap.get(key);
+    if (!previousItem) {
+      // Same title+type already catalogued under another edition id
+      // (dub variants share one row) — skip, don't re-add every cycle.
+      // Year-less scraped rows match any existing year for the same title.
+      const itemYear = (parseInt(item.year, 10) > 1900)
+        || (item.releaseDate && parseInt(String(item.releaseDate).slice(0, 4), 10) > 1900);
+      const isDup = canonicalCardMap.has(canonicalDubKey(item))
+        || (!itemYear && yearlessCardMap.has(yearlessDubKey(item)));
+      if (isDup) {
+        // Attach the edition to the existing card instead of dropping it.
+        const host = canonicalCardMap.get(canonicalDubKey(item))
+          || (!itemYear ? yearlessCardMap.get(yearlessDubKey(item)) : null);
+        if (host) {
+          host.audioVersions = host.audioVersions || [];
+          if (!host.audioVersions.some(a => String(a.subjectId) === String(item.subjectId))) {
+            host.audioVersions.push({
+              subjectId: item.subjectId,
+              language: editionLanguageFromTitle(item.title),
+              detailPath: item.detailPath
+            });
+            updatedCount++;
+          }
+        }
+        continue;
+      }
+      item.discoveredAt = Date.now();
+      addedCount++;
+      canonicalCardMap.set(canonicalDubKey(item), item);
+      yearlessCardMap.set(yearlessDubKey(item), item);
+    } else {
+      // Preserve the first-seen recency while allowing updated genre, poster,
+      // rating and edition metadata to reach devices through the catalog.
+      item.addedAt = previousItem.addedAt || item.addedAt;
+      item.discoveredAt = previousItem.discoveredAt || Date.now();
+      // A re-scraped row arrives bare — never let it wipe the enriched
+      // audio editions or the enrichment marker from the live card.
+      if ((!item.audioVersions || !item.audioVersions.length) && previousItem.audioVersions?.length) {
+        item.audioVersions = previousItem.audioVersions;
+      }
+      if (previousItem.dubsEnriched) item.dubsEnriched = true;
+      if (fingerprint(previousItem) !== fingerprint(item)) updatedCount++;
+    }
+    existingMap.set(key, item);
+  }
+
+  // No genuinely new titles? Then there is nothing to sync: keep the cache
+  // byte-identical so devices get a 304 instead of re-downloading megabytes,
+  // and "new releases" only appear when the catalog actually changed.
+  if (addedCount === 0 && updatedCount === 0) {
+    console.log(`[MovieBox] ${label}: no new titles.`);
+    return { addedCount: 0, updatedCount: 0, total: existing.length, changed: false };
+  }
+
+  const merged = mergeDubVersions(Array.from(existingMap.values()));
+  for (const m of merged) {
+    if (!m.addedAt) {
+      const rts = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+      const y = parseInt(m.year, 10) || 0;
+      m.addedAt = !isNaN(rts) && rts > 0 ? rts : (y > 1900 ? new Date(`${y}-06-15`).getTime() : Date.now());
+    }
+  }
+  const sorted = sortCatalogByRecency(merged);
+
+  const MUSIC_RE = /playlist|\bdj\b|\bmix\b|songs|jukebox|\bfm\b|radio|lyric|love songs|soundtrack|score\b|\bcover\b|reacts|podcast/i;
+  const hasPoster = (m) => Boolean(m.posterUrl);
+  const categories = {
+    trending: sorted.filter(m => hasPoster(m) && !MUSIC_RE.test(m.title) && m.duration >= 1800).slice(0, 36),
+    action: sorted.filter(m => m.genres.some(g => /action|adventure|crime/i.test(g))).slice(0, 24),
+    drama: sorted.filter(m => m.genres.some(g => /drama|romance|thriller/i.test(g))).slice(0, 24),
+    comedy: sorted.filter(m => m.genres.some(g => /comedy|animation/i.test(g))).slice(0, 24),
+    series: sorted.filter(m => m.subjectType === 2).slice(0, 24),
+    topRated: sorted.filter(hasPoster).sort((a, b) => parseFloat(b.rating) - parseFloat(a.rating)).slice(0, 24)
+  };
+
+  const banners = categories.trending.slice(0, 6).map(m => ({
+    title: m.title,
+    image: m.poster,
+    movieId: m.id,
+    subjectId: m.subjectId,
+    description: m.description,
+    rating: m.rating,
+    year: m.year
+  }));
+
+  inMemoryCache = {
+    source: origin || inMemoryCache?.source,
+    fetchedAt: new Date().toISOString(),
+    total: sorted.length,
+    banners,
+    categories,
+    movies: sorted
+  };
+  lastFetchTime = Date.now();
+
+  if (persistCatalog({ reason })) {
+    console.log(`[MovieBox] ${label} saved: ${addedCount} new title(s), ${updatedCount} existing title(s) refreshed (total catalog: ${sorted.length}).`);
+  } else {
+    console.warn(`[MovieBox] ${label} kept in memory; cache write was refused.`);
+  }
+
+  enrichEditionSweep().catch(() => {});
+  return { addedCount, updatedCount, total: sorted.length, changed: true };
+}
+
+// Country partitions exposed by the source filter API. The default feed is
+// India-centric, so titles from the US/UK/Canada/Japan/Korea/etc. never enter
+// the first pages of the unpartitioned list and are therefore invisible to
+// the incremental refresh. Harvesting each country separately is what makes
+// the catalog match the source library.
+const FILTER_COUNTRIES = [
+  'United States', 'United Kingdom', 'Korea', 'Japan', 'China', 'Egypt',
+  'France', 'Germany', 'India', 'Iraq', 'Italy', 'Lebanon', 'Mexico',
+  'Morocco', 'Russia', 'Saudi Arabia', 'Spain', 'Syria', 'Thailand',
+  'Malaysia', 'Turkey', 'Other'
+];
+
+let deepHarvestRunning = false;
+let deepHarvestLast = null;
+
+async function deepHarvestCountries({
+  countries = FILTER_COUNTRIES,
+  channelIds = [1, 2],
+  maxPages = 100,
+  perPage = 50,
+  countryDelayMs = 120
+} = {}) {
+  if (deepHarvestRunning) return { skipped: 'already-running' };
+  if (isRefreshing) return { skipped: 'refresh-running' };
+  deepHarvestRunning = true;
+  const startedAt = Date.now();
+  const origin = await siteOrigin().catch(() => CATALOG_HOST);
+  const collected = new Map();
+  const known = new Set((inMemoryCache?.movies || []).map(m => String(m.subjectId)));
+  let requests = 0;
+  let pageFailures = 0;
+
+  console.log(`[MovieBox] Deep country harvest started (${countries.length} countries × ${channelIds.length} channels, up to ${maxPages} pages each)...`);
+  try {
+    for (const channelId of channelIds) {
+      const subjectType = channelId === 2 ? 2 : 1;
+      for (let ci = 0; ci < countries.length; ci++) {
+        const country = countries[ci];
+        const countryIds = new Set();
+        let deadPages = 0;
+        let countryPages = 0;
+
+        for (let page = 1; page <= maxPages; page++) {
+          let items = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/filter`, {
+                method: 'post',
+                body: JSON.stringify({ page, perPage, channelId, country })
+              });
+              items = (body && body.data && body.data.items) || [];
+              break;
+            } catch (e) {
+              if (attempt === 1) {
+                pageFailures++;
+                console.warn(`[MovieBox] Deep harvest ${country} ch${channelId} p${page}: ${e.message}`);
+              } else {
+                await new Promise(r => setTimeout(r, 500));
+              }
+            }
+          }
+          requests++;
+          if (!items || !items.length) break;
+          countryPages++;
+
+          let addedIds = 0;
+          for (const it of items) {
+            const id = String(it.subjectId || '');
+            if (!id || countryIds.has(id)) continue;
+            countryIds.add(id);
+            addedIds++;
+            if (collected.has(id)) continue;
+            const m = mapItem(it);
+            if (!m || m.subjectType !== subjectType) continue;
+            const hasArt = typeof m.posterUrl === 'string' && m.posterUrl.startsWith('http');
+            if (!hasArt || (!m.year && !m.releaseDate)) continue;
+            if (m.genres.includes('Animation')) continue;
+            if (isAudiobook(m) || isAnime(m) || isAdult(m) || isBengali(m) || isUrdu(m) || isNigerian(m) || isFilipino(m)) continue;
+            collected.set(id, m);
+          }
+
+          if (addedIds === 0) deadPages++; else deadPages = 0;
+          if (deadPages >= 10) break;
+          if (page % 20 === 0) {
+            console.log(`[MovieBox] Deep harvest ch${channelId} ${country} p${page}: ${collected.size} new title(s) collected, ${known.size} already catalogued.`);
+          }
+          await new Promise(r => setTimeout(r, 90));
+        }
+
+        const newForCountry = [...countryIds].filter(id => !known.has(id)).length;
+        console.log(`[MovieBox] Deep harvest ch${channelId} ${country}: ${countryPages} page(s), ${countryIds.size} unique, ${newForCountry} not yet catalogued.`);
+        await new Promise(r => setTimeout(r, countryDelayMs));
+      }
+    }
+
+    let result = { addedCount: 0, updatedCount: 0, total: inMemoryCache?.movies?.length || 0, changed: false };
+    if (collected.size) {
+      result = await mergeCatalogItems(Array.from(collected.values()), {
+        origin,
+        reason: 'deep-country-harvest',
+        label: 'Deep country harvest'
+      });
+    }
+    deepHarvestLast = {
+      at: new Date().toISOString(),
+      countries: countries.length,
+      channelIds,
+      requests,
+      pageFailures,
+      collected: collected.size,
+      addedCount: result.addedCount,
+      updatedCount: result.updatedCount,
+      total: result.total,
+      ms: Date.now() - startedAt
+    };
+    console.log(`[MovieBox] Deep country harvest finished: ${requests} request(s), ${collected.size} new title(s) collected, ${result.addedCount} added, ${result.total} total in ${Math.round((Date.now() - startedAt) / 1000)}s.`);
+    return deepHarvestLast;
+  } catch (e) {
+    console.error('[MovieBox] Deep country harvest failed:', e.message);
+    return { error: e.message };
+  } finally {
+    deepHarvestRunning = false;
+  }
 }
 
 async function refreshLatestReleases(pageCount = 10) {
@@ -671,148 +1139,12 @@ async function refreshLatestReleases(pageCount = 10) {
       return false;
     }
 
-    // Merge newly fetched releases with existing inMemoryCache
-    const existing = Array.isArray(inMemoryCache?.movies) ? inMemoryCache.movies : [];
-    const existingMap = new Map();
-    for (const item of existing) {
-      existingMap.set(String(item.subjectId || item.id), item);
-    }
-
-    const canonicalCardMap = new Map();
-    const yearlessCardMap = new Map();
-    for (const item of existing) {
-      canonicalCardMap.set(canonicalDubKey(item), item);
-      yearlessCardMap.set(yearlessDubKey(item), item);
-    }
-
-    let addedCount = 0;
-    let updatedCount = 0;
-    const fingerprint = (m) => JSON.stringify({
-      title: m.title,
-      year: m.year,
-      releaseDate: m.releaseDate,
-      rating: m.rating,
-      posterUrl: m.posterUrl,
-      backdropUrl: m.backdropUrl,
-      description: m.description,
-      genres: m.genres,
-      duration: m.duration,
-      subjectType: m.subjectType,
-      detailPath: m.detailPath,
-      corner: m.corner,
-      countryName: m.countryName,
-      audioVersions: m.audioVersions,
-      hasResource: m.hasResource
-    });
-    for (const item of newItems) {
-      const key = String(item.subjectId || item.id);
-      const previousItem = existingMap.get(key);
-      if (!previousItem) {
-        // Same title+type already catalogued under another edition id
-        // (dub variants share one row) — skip, don't re-add every cycle.
-        // Year-less scraped rows match any existing year for the same title.
-        const itemYear = (parseInt(item.year, 10) > 1900)
-          || (item.releaseDate && parseInt(String(item.releaseDate).slice(0, 4), 10) > 1900);
-        const isDup = canonicalCardMap.has(canonicalDubKey(item))
-          || (!itemYear && yearlessCardMap.has(yearlessDubKey(item)));
-        if (isDup) {
-          // Attach the edition to the existing card instead of dropping it.
-          const host = canonicalCardMap.get(canonicalDubKey(item))
-            || (!itemYear ? yearlessCardMap.get(yearlessDubKey(item)) : null);
-          if (host) {
-            host.audioVersions = host.audioVersions || [];
-            if (!host.audioVersions.some(a => String(a.subjectId) === String(item.subjectId))) {
-              host.audioVersions.push({
-                subjectId: item.subjectId,
-                language: editionLanguageFromTitle(item.title),
-                detailPath: item.detailPath
-              });
-              updatedCount++;
-            }
-          }
-          continue;
-        }
-        item.discoveredAt = Date.now();
-        addedCount++;
-        canonicalCardMap.set(canonicalDubKey(item), item);
-        yearlessCardMap.set(yearlessDubKey(item), item);
-      } else {
-        // Preserve the first-seen recency while allowing updated genre, poster,
-        // rating and edition metadata to reach devices through the catalog.
-        item.addedAt = previousItem.addedAt || item.addedAt;
-        item.discoveredAt = previousItem.discoveredAt || Date.now();
-        // A re-scraped row arrives bare — never let it wipe the enriched
-        // audio editions or the enrichment marker from the live card.
-        if ((!item.audioVersions || !item.audioVersions.length) && previousItem.audioVersions?.length) {
-          item.audioVersions = previousItem.audioVersions;
-        }
-        if (previousItem.dubsEnriched) item.dubsEnriched = true;
-        if (fingerprint(previousItem) !== fingerprint(item)) updatedCount++;
-      }
-      existingMap.set(key, item);
-    }
-
-    // No genuinely new titles? Then there is nothing to sync: keep the cache
-    // byte-identical so devices get a 304 instead of re-downloading megabytes,
-    // and "new releases" only appear when the catalog actually changed.
-    if (addedCount === 0 && updatedCount === 0) {
+    const result = await mergeCatalogItems(newItems, { origin, reason: 'incremental-refresh', label: 'Incremental update' });
+    if (!result.changed) {
       console.log('[MovieBox] Sync check complete — no new titles since last refresh.');
-      // Nothing new upstream — ideal moment to discover missing editions.
       enrichEditionSweep().catch(() => {});
-      return { addedCount: 0, total: existing.length };
     }
-
-    const merged = mergeDubVersions(Array.from(existingMap.values()));
-    for (const m of merged) {
-      if (!m.addedAt) {
-        const rts = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
-        const y = parseInt(m.year, 10) || 0;
-        m.addedAt = !isNaN(rts) && rts > 0 ? rts : (y > 1900 ? new Date(`${y}-06-15`).getTime() : Date.now());
-      }
-    }
-    const sorted = sortCatalogByRecency(merged);
-
-    const MUSIC_RE = /playlist|\bdj\b|\bmix\b|songs|jukebox|\bfm\b|radio|lyric|love songs|soundtrack|score\b|\bcover\b|reacts|podcast/i;
-    const hasPoster = (m) => Boolean(m.posterUrl);
-    const categories = {
-      trending: sorted.filter(m => hasPoster(m) && !MUSIC_RE.test(m.title) && m.duration >= 1800).slice(0, 36),
-      action: sorted.filter(m => m.genres.some(g => /action|adventure|crime/i.test(g))).slice(0, 24),
-      drama: sorted.filter(m => m.genres.some(g => /drama|romance|thriller/i.test(g))).slice(0, 24),
-      comedy: sorted.filter(m => m.genres.some(g => /comedy|animation/i.test(g))).slice(0, 24),
-      series: sorted.filter(m => m.subjectType === 2).slice(0, 24),
-      topRated: sorted.filter(hasPoster).sort((a, b) => parseFloat(b.rating) - parseFloat(a.rating)).slice(0, 24)
-    };
-
-    const banners = categories.trending.slice(0, 6).map(m => ({
-      title: m.title,
-      image: m.poster,
-      movieId: m.id,
-      subjectId: m.subjectId,
-      description: m.description,
-      rating: m.rating,
-      year: m.year
-    }));
-
-    inMemoryCache = {
-      source: origin,
-      fetchedAt: new Date().toISOString(),
-      total: sorted.length,
-      banners,
-      categories,
-      movies: sorted
-    };
-    lastFetchTime = Date.now();
-
-    try {
-      await fs.promises.writeFile(CACHE_FILE, JSON.stringify(inMemoryCache), 'utf8');
-      console.log(`[MovieBox] Incremental update saved: ${addedCount} new title(s), ${updatedCount} existing title(s) refreshed (total catalog: ${sorted.length}).`);
-    } catch (e) {
-      console.warn('[MovieBox] Could not write cache file:', e.message);
-    }
-
-    // Discover missing audio editions in the background after every sync.
-    enrichEditionSweep().catch(() => {});
-    return { addedCount, updatedCount, total: sorted.length };
+    return result;
   } catch (err) {
     console.error('[MovieBox] refreshLatestReleases error:', err.message);
     return false;
@@ -838,11 +1170,12 @@ function isAdult(m) {
 function isFilipino(m) {
   if (!m) return false;
   const title = String(m.title || '');
-  const desc = String(m.description || '');
   const country = String(m.countryName || '');
   if (/philippines|filipino|tagalog/i.test(country)) return true;
-  if (/(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye)/i.test(title) ||
-      /(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye)/i.test(desc)) return true;
+  // Title only. A US or Indian film whose synopsis happens to mention the
+  // Philippines is not Filipino content ("The Academy" was being dropped
+  // because its description names a South African sailor).
+  if (/(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye)/i.test(title)) return true;
   if (filipinoTitleScore(title) > 0) return true;
   return false;
 }
@@ -850,13 +1183,13 @@ function isFilipino(m) {
 function isBengali(m) {
   if (!m) return false;
   const title = String(m.title || '');
-  const desc = String(m.description || '');
   const country = String(m.countryName || '');
   const genres = (m.genres || []).map(g => (typeof g === 'string' ? g : g.name || '')).join(' ');
-  // 1. Explicit Bengali / Bangla words in title, description, or genres
-  if (/\b(bengali|bangla)\b/i.test(title) || /\b(bengali|bangla)\b/i.test(desc) || /\b(bengali|bangla)\b/i.test(genres)) return true;
+  // 1. Explicit Bengali / Bangla words in title or genres. Descriptions are
+  // ignored — a Hindi film with a Bengali character must stay.
+  if (/\b(bengali|bangla)\b/i.test(title) || /\b(bengali|bangla)\b/i.test(genres)) return true;
   // 2. Unicode Bengali script (U+0980 to U+09FF)
-  if (/[\u0980-\u09FF]/.test(title) || /[\u0980-\u09FF]/.test(desc)) return true;
+  if (/[\u0980-\u09FF]/.test(title)) return true;
   // 3. Country of origin Bangladesh
   if (/bangladesh/i.test(country)) return true;
   return false;
@@ -865,11 +1198,10 @@ function isBengali(m) {
 function isUrdu(m) {
   if (!m) return false;
   const title = String(m.title || '');
-  const desc = String(m.description || '');
   const country = String(m.countryName || '');
   const genres = (m.genres || []).map(g => (typeof g === 'string' ? g : g.name || '')).join(' ');
-  // 1. Explicit Urdu tags in title, description, or genres
-  if (/\burdu\b/i.test(title) || /\burdu\b/i.test(desc) || /\burdu\b/i.test(genres)) return true;
+  // 1. Explicit Urdu tags in title or genres (not descriptions)
+  if (/\burdu\b/i.test(title) || /\burdu\b/i.test(genres)) return true;
   // 2. Country of origin Pakistan (unless Indian release like The Greatest Rivalry)
   if (/pakistan/i.test(country) && !/india/i.test(title)) return true;
   // 3. Audio versions tagged as Urdu
@@ -890,19 +1222,21 @@ function isNigerian(m) {
   if (country.includes('philippines') || country.includes('filipino') || country.includes('tagalog') || country === 'ph' || country === 'phl') return true;
 
   const title = String(m.title || '').toLowerCase();
-  const desc = String(m.description || '').toLowerCase();
   const genres = (m.genres || []).map(g => (typeof g === 'string' ? g : g.name || '')).join(' ').toLowerCase();
-  const allText = `${title} ${desc} ${genres}`;
+  // Title and genre only. Descriptions mention Punjabi characters, South
+  // African locations and Nigerian settings in ordinary US/Indian films —
+  // matching those words dropped Fukrey, Singh Is King and Scrapper.
+  const allText = `${title} ${genres}`;
 
   if (/\b(nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood|african movie|bongo movie|south african|kenyan|tanzanian)\b/.test(allText)) return true;
   if (/\b(indonesia|indonesian|bahasa|sinetron)\b/.test(allText)) return true;
   if (nigerianTitleScore(title) > 0) return true;
   if (/\b(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye|calapan)\b/.test(allText)) return true;
 
-  // Punjabi / Marathi titles (title text only — a Punjabi DUB on a Hindi
-  // blockbuster must never remove the film itself)
+  // Punjabi / Marathi titles. A Punjabi DUB on a Hindi blockbuster must never
+  // remove the film itself, so the tag is read from the title/genres only.
   if (/\b(punjabi|pollywood|marathi)\b/.test(allText)) return true;
-  if (/[\u0A00-\u0A7F]/.test(title) || /[\u0A00-\u0A7F]/.test(desc)) return true;
+  if (/[\u0A00-\u0A7F]/.test(title)) return true;
 
   return false;
 }
@@ -1206,28 +1540,74 @@ async function buildCatalog() {
   };
   lastFetchTime = now;
 
-  try {
-    fs.writeFileSync(CACHE_FILE, JSON.stringify(inMemoryCache), 'utf8');
+  if (persistCatalog({ reason: 'full-rebuild' })) {
     console.log(`[MovieBox] Cached ${sorted.length} movies to ${CACHE_FILE}`);
-  } catch (e) {
-    console.warn('[MovieBox] Could not write cache file:', e.message);
+  } else {
+    console.warn('[MovieBox] Full rebuild kept in memory; cache write was refused.');
   }
 
   return true;
 }
 
+// ---- O(1) title lookup ------------------------------------------------------
+// Every poster, backdrop, detail and stream request resolves its id through
+// here, and a home page asks for sixty-odd of them. The linear scan this
+// replaces ran up to five string comparisons (one with a regex) over each of
+// 65k rows on the event loop for every lookup — seconds of blocking per page
+// view, and far longer whenever the heap had been paged out.
+// The index describes one movies array and is rebuilt when that array is
+// replaced (every catalog sync installs a new one; rows are never added to or
+// removed from an existing array in place).
+let itemIndex = null;
+let itemIndexFor = null;
+
+function indexForMovies(movies) {
+  if (itemIndex && itemIndexFor === movies) return itemIndex;
+  // Positions, not rows: when an id form is ambiguous the row earliest in
+  // catalog order wins, exactly as the scan's Array.find did.
+  const any = new Map();     // id, subjectId, detailPath
+  const ids = new Map();     // id, subjectId
+  const put = (map, key, position) => {
+    if (key === undefined || key === null || key === '') return;
+    const text = String(key);
+    if (!map.has(text)) map.set(text, position);
+  };
+  for (let i = 0; i < movies.length; i++) {
+    const m = movies[i];
+    if (!m) continue;
+    put(ids, m.id, i);
+    put(ids, m.subjectId, i);
+    put(any, m.id, i);
+    put(any, m.subjectId, i);
+    put(any, m.detailPath, i);
+  }
+  itemIndex = { any, ids };
+  itemIndexFor = movies;
+  return itemIndex;
+}
+
+// Same row the old linear scan returned for the same id, or null.
+function findItemById(catalog, id) {
+  const movies = Array.isArray(catalog && catalog.movies) ? catalog.movies : null;
+  if (!movies || !movies.length) return null;
+  const rawId = String(id === undefined || id === null ? '' : id);
+  if (!rawId) return null;
+  const index = indexForMovies(movies);
+  const cleanId = rawId.replace(/^mb_/, '');
+  let best = -1;
+  const take = (map, key) => {
+    const position = map.get(key);
+    if (position !== undefined && (best < 0 || position < best)) best = position;
+  };
+  take(index.any, rawId);
+  take(index.ids, cleanId);
+  take(index.ids, 'mb_' + cleanId);
+  return best < 0 ? null : movies[best];
+}
+
 async function findMovieBoxItem(id) {
   const catalog = await fetchMovieBoxCatalog();
-  const rawId = String(id || '');
-  const cleanId = rawId.replace(/^mb_/, '');
-  const movie = (catalog.movies || []).find(m => 
-    m.id === id || 
-    String(m.id || '').replace(/^mb_/, '') === cleanId || 
-    String(m.subjectId || '') === cleanId ||
-    String(m.subjectId || '') === rawId ||
-    (m.detailPath && m.detailPath === rawId)
-  ) || null;
-  return { movie };
+  return { movie: findItemById(catalog, id) };
 }
 
 function getMovieBoxCatalogSnapshot() {
@@ -1442,11 +1822,35 @@ async function enrichEditionSweep(maxCards = 400, budgetMs = 240000) {
     try {
       if (inMemoryCache) {
         inMemoryCache.fetchedAt = new Date().toISOString();
-        fs.promises.writeFile(CACHE_FILE, JSON.stringify(inMemoryCache), 'utf8').catch(() => {});
+        persistCatalog({ reason: 'edition-sweep' });
       }
     } catch (e) {}
   }
   return done;
+}
+
+/**
+ * Record the film's ORIGINAL language on the card from the authoritative
+ * dubs array. Dub editions of foreign films arrive as standalone catalog rows
+ * ("Drones [Tamil][CAM]") — without this stamp they were classified by their
+ * DUB language and polluted the language categories (an English film sitting
+ * under "Tamil"). `dubs[].original === true` names the true original.
+ */
+function stampOriginalLanguage(card, dubs) {
+  if (!card || !Array.isArray(dubs) || !dubs.length) return;
+  const originalDub = dubs.find(d => d && d.original) || (dubs.length === 1 ? dubs[0] : null);
+  if (!originalDub) return;
+  const code = String(originalDub.lanCode || '').toLowerCase();
+  let name = DUB_CODE_LANGS[code];
+  if (!name) {
+    const nm = String(originalDub.lanName || '').replace(/\s*(dub|audio)\s*$/i, '').trim();
+    if (nm && !/^(original|dual(\s+audio)?|esla|ptbr)$/i.test(nm)) {
+      name = nm.charAt(0).toUpperCase() + nm.slice(1);
+    }
+  }
+  if (name && name !== 'Original' && name !== 'Dual Audio') {
+    card.originalLanguage = name;
+  }
 }
 
 /**
@@ -1478,6 +1882,7 @@ async function enrichCardEditions(card) {
     const attach = (detail) => {
       const dubs = detail?.data?.subject?.dubs;
       if (!Array.isArray(dubs)) return;            // network/parse failure — retry later
+      stampOriginalLanguage(card, dubs);
       if (dubs.length <= 1) {                       // upstream has no other editions
         card.dubsEnriched = true;
         return;
@@ -1570,6 +1975,7 @@ async function matchMovieBoxMetadata(title, year) {
 module.exports = {
   fetchMovieBoxCatalog,
   refreshLatestReleases,
+  deepHarvestCountries,
   refreshLatestFeed,
   sortCatalogByRecency,
   findMovieBoxItem,
@@ -1579,6 +1985,7 @@ module.exports = {
   invalidateStreamCache,
   fetchSeriesSeasons,
   enrichCardEditions,
+  stampOriginalLanguage,
   enrichEditionSweep,
   getMovieBoxCatalogSnapshot,
   getMovieBoxCatalogMeta,
@@ -1588,4 +1995,4 @@ module.exports = {
   isNigerian
 };
 
-module.exports.__debug = { isNigerian, isFilipino, nigerianTitleScore, filipinoTitleScore };
+module.exports.__debug = { isNigerian, isFilipino, nigerianTitleScore, filipinoTitleScore, findItemById };

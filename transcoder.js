@@ -22,10 +22,15 @@ function detectHwEncoder() {
   const candidates = ['h264_nvenc'];
   for (const enc of candidates) {
     try {
-      execSync(
-        `ffmpeg -hide_banner -f lavfi -i testsrc=duration=1:size=640x360:rate=15 -c:v ${enc} -f null -`,
+      // argv-array form on purpose: no shell between us and ffmpeg, so no
+      // string is ever interpreted as a command (the encoder name is our own
+      // literal, but the safe form costs nothing).
+      const probe = spawnSync(
+        'ffmpeg',
+        ['-hide_banner', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=640x360:rate=15', '-c:v', enc, '-f', 'null', '-'],
         { stdio: 'ignore', timeout: 3000 }
       );
+      if (probe.error || probe.status !== 0) throw new Error('encoder probe failed');
       cachedHwEncoder = enc;
       console.log(`[Transcoder] Hardware encoder available: ${enc}`);
       return cachedHwEncoder;
@@ -167,6 +172,7 @@ function startHlsTranscode(movie, cacheDir, audioIndex, quality, startTime, onRe
     }
 
     const interval = setInterval(() => {
+      // fs-sync-scan: ok — legacy HLS transcode watch; one small playlist file
       if (fs.existsSync(playlistPath)) {
         try {
           const content = fs.readFileSync(playlistPath, 'utf8');
@@ -346,6 +352,7 @@ function startHlsTranscode(movie, cacheDir, audioIndex, quality, startTime, onRe
   let attempts = 0;
   const checkInterval = setInterval(() => {
     attempts++;
+    // fs-sync-scan: ok — legacy HLS transcode watch; one small playlist file
     if (fs.existsSync(playlistPath)) {
       try {
         const content = fs.readFileSync(playlistPath, 'utf8');
@@ -399,6 +406,7 @@ setInterval(() => {
 function dirSizeInfo(dir) {
   let size = 0, newest = 0;
   try {
+    // fs-sync-scan: ok — cache pruning; the cache root holds ~16 entries and the poster folder is excluded before this runs
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
@@ -442,6 +450,7 @@ function pruneCache(cacheDir, maxBytes) {
       if (total <= maxBytes) break;
       if (isMovieActive(it.id)) continue;
       try {
+        // fs-sync-scan: ok — a handful of cache entries
         fs.rmSync(it.path, { recursive: true, force: true });
         total -= it.size;
         console.log(`[Cache] Pruned ${it.id} (${(it.size / 1e6).toFixed(0)} MB).`);

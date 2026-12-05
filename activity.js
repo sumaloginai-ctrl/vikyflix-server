@@ -97,6 +97,7 @@ function pruneOldFiles() {
   lastPruneDay = today;
   try {
     const cutoff = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    // fs-sync-scan: ok — retention sweep over the logs folder; a few dozen files
     for (const name of fs.readdirSync(LOG_DIR)) {
       if (!/^activity-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)) continue;
       const full = path.join(LOG_DIR, name);

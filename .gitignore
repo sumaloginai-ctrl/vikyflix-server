@@ -1,4 +1,5 @@
 node_modules/
+.mimosa/
 *.log
 logs/
 logs-test/
@@ -15,4 +16,11 @@ cache/mb_playinfo*.json
 cache/mb_filter*.json
 cache/mb_search*.json
 cache/detail_first.json
+# Runtime catalog state: rebuilt and rewritten by the server. Never commit it —
+# every sync would add tens of megabytes of churn, and a stale copy must never
+# overwrite the live cache on boot.
+cache/moviebox_cache.json
+cache/moviebox_cache.json.bak
+cache/site_origin.json
+cache/mb_test/
 .env
