@@ -123,8 +123,10 @@
 }
 
 .det-hero-art .det-hero-backdrop .vf-poster > .vf-poster-img {
-  filter: blur(26px) saturate(1.15) brightness(0.52);
-  transform: scale(1.14);
+  /* Heavy blur + dim: the poster is used as ambient art, never as readable
+     background text behind the page content. */
+  filter: blur(42px) saturate(1.1) brightness(0.32);
+  transform: scale(1.3);
 }
 
 .det-hero-art .det-hero-backdrop .vf-poster-fallback {
@@ -148,20 +150,23 @@ html[data-theme="light"] .det-hero-art .det-hero-backdrop .vf-poster > .vf-poste
   inset: 0;
   z-index: 1;
   pointer-events: none;
+  /* Plain rgba gradients — color-mix() is dropped wholesale by older
+     engines (TV browsers, some WebViews), which used to leave NO scrim at
+     all and let the poster's own typography show through the page. */
   background:
     linear-gradient(
       to top,
-      var(--bg-deep) 0%,
-      color-mix(in srgb, var(--bg-deep) 88%, transparent) 26%,
-      color-mix(in srgb, var(--bg-deep) 46%, transparent) 58%,
-      color-mix(in srgb, var(--bg-deep) 12%, transparent) 82%,
-      transparent 100%
+      #04050a 0%,
+      rgba(4, 5, 10, 0.92) 26%,
+      rgba(4, 5, 10, 0.55) 58%,
+      rgba(4, 5, 10, 0.18) 82%,
+      rgba(4, 5, 10, 0) 100%
     ),
     linear-gradient(
       to right,
-      color-mix(in srgb, var(--bg-deep) 72%, transparent) 0%,
-      color-mix(in srgb, var(--bg-deep) 20%, transparent) 46%,
-      transparent 78%
+      rgba(4, 5, 10, 0.82) 0%,
+      rgba(4, 5, 10, 0.35) 46%,
+      rgba(4, 5, 10, 0) 78%
     );
 }
 
@@ -497,6 +502,7 @@ html[data-theme="light"] .det-hero-art .det-hero-backdrop .vf-poster > .vf-poste
 }
 
 .det-season-item[aria-selected="true"] .det-season-count {
+  color: rgba(24, 15, 20, 0.7); /* engines without color-mix() */
   color: color-mix(in srgb, #180f14 70%, transparent);
 }
 
@@ -1315,7 +1321,10 @@ html[data-theme="light"] .det-hero-art .det-hero-backdrop .vf-poster > .vf-poste
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: linear-gradient(135deg, #ff2a55 0%, #ff5e3a 100%);
+  /* Same brand gradient as the hero / primary buttons, and like them every
+     stop keeps the white label above AA 4.5:1 (the old coral-to-orange
+     gradient measured 3.3:1 at the "Play" label). */
+  background: linear-gradient(135deg, #e90f30 0%, #d90c28 55%, #b8001d 100%);
   color: #ffffff;
   border: none;
   font-size: 0.95rem;

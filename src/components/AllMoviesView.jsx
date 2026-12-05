@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useBackHandler } from '../backNav';
-import CatalogFilterHub from './CatalogFilterHub';
 import ShelfRow from './ShelfRow';
 import Poster from './Poster';
 import {
@@ -14,7 +13,7 @@ import {
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isItemNew } from '../onlineLibrary';
+import { getItemRecency, isItemNew, isNewReleaseItem, isRecentlyAddedItem, isHolidayItem } from '../onlineLibrary';
 import '../styles/catalog.css';
 
 const getMediaYear = (m) => {
@@ -36,6 +35,15 @@ const SORT_OPTIONS = [
 ];
 
 const PAGE_SIZE = 36;
+
+// Indian cinema: country India, or an Indian-language original stamp.
+const INDIAN_LANGUAGES = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Punjabi', 'Gujarati', 'Marathi', 'Bengali'];
+function isIndianTitle(m) {
+  if (!m) return false;
+  if (String(m.countryName || '').trim() === 'India') return true;
+  if (INDIAN_LANGUAGES.includes(m.originalLanguage || '')) return true;
+  return (m._languages || []).some(l => INDIAN_LANGUAGES.includes(l));
+}
 
 /**
  * Catalog poster card — one line of title, one line of meta, hover lift and
@@ -195,29 +203,52 @@ export default function AllMoviesView({
   const [selectedLanguages, setSelectedLanguages] = useState(initialLanguage ? [initialLanguage] : []);
   const [selectedSection, setSelectedSection] = useState(initialSection || null);
 
-  // Back gesture inside a section returns to the catalog view, not Home
+  // Back inside ANY opened grid (a section, a genre, a language or the
+  // full grid) returns to the category list. This used to register only for
+  // sections, so hardware Back in a genre grid skipped straight to Home.
   const backToCatalog = useCallback(() => {
     setSelectedSection(null);
+    setSelectedGenres([]);
+    setSelectedLanguages([]);
+    setSearchQuery('');
+    setViewLayout('sections');
+    window.scrollTo({ top: 0, behavior: 'auto' });
     return true;
   }, []);
-  useBackHandler(Boolean(selectedSection), backToCatalog);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('recent');
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [viewLayout, setViewLayout] = useState(
     initialGenre || initialLanguage || initialSection ? 'grid' : 'sections'
   );
+  const isGridOpen = Boolean(selectedSection) || selectedGenres.length > 0 || selectedLanguages.length > 0 || viewLayout === 'grid';
+  useBackHandler(isGridOpen, backToCatalog);
 
   // Progressive pagination — auto-loaded as the user scrolls (no button).
   const [displayCount, setDisplayCount] = useState(PAGE_SIZE);
+  const [showSortMenu, setShowSortMenu] = useState(false);
   const loadMoreRef = useRef(null);
+  const sortRef = useRef(null);
+  useEffect(() => {
+    if (!showSortMenu) return undefined;
+    const onDoc = (e) => {
+      if (sortRef.current && !sortRef.current.contains(e.target)) setShowSortMenu(false);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setShowSortMenu(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showSortMenu]);
 
   // Strictly Top 10 blockbusters based on rating
   // Rolling Top 10: recent releases compete first, all-time greats fill.
   const top10List = useMemo(() => {
     const withPoster = movies.filter(m => Boolean(m.poster || m.posterUrl || m.image || m.metadata?.poster || (m._online && (m.id || m.subjectId))));
     const now = Date.now();
-    const RECENT_WINDOW = 45 * 86400000;
+    const RECENT_WINDOW = 30 * 86400000;
     const tsOf = (m) => {
       if (typeof m.discoveredAt === 'number' && m.discoveredAt > 0) return m.discoveredAt;
       const t = getItemRecency(m);
@@ -335,7 +366,13 @@ export default function AllMoviesView({
     return movies
       .filter((movie) => {
         if (selectedSection === 'new-releases') {
-          if (!isItemNew(movie)) return false;
+          if (!isNewReleaseItem(movie)) return false;
+        } else if (selectedSection === 'recently-added') {
+          if (!isRecentlyAddedItem(movie)) return false;
+        } else if (selectedSection === 'holiday') {
+          if (!isHolidayItem(movie)) return false;
+        } else if (selectedSection === 'indian-movies') {
+          if (!isIndianTitle(movie)) return false;
         } else if (selectedSection === 'top-10') {
           if (!top10IdSet.has(movie.id)) return false;
         }
@@ -351,7 +388,7 @@ export default function AllMoviesView({
           return false;
         }
 
-        if (selectedLanguages.length > 0 && !selectedLanguages.some(l => (movie._languages || []).includes(l))) {
+        if (selectedLanguages.length > 0 && !selectedLanguages.some(l => (movie._allLanguages || movie._languages || []).includes(l))) {
           return false;
         }
 
@@ -409,24 +446,98 @@ export default function AllMoviesView({
     const currentYear = new Date().getFullYear();
     const yearOf = (m) => parseInt(m.metadata?.year || m.year) || 0;
 
-    // 1. New Releases (strictly titles released/added within the last 7 days)
-    const discoveryTs = (m) => (typeof m.discoveredAt === 'number' && m.discoveredAt > 0)
-      ? m.discoveredAt
-      : getItemRecency(m);
-    const freshCandidates = movies
-      .filter(m => (m.poster || m.posterUrl) && isItemNew(m) && parseFloat(m.metadata?.rating || m.rating || 0) > 0)
-      .sort((a, b) => discoveryTs(b) - discoveryTs(a));
+    // 1. New Releases — premiered recently OR just arrived on the source.
+    //    The strict 7-day-discovery rule hid every big title captured before
+    //    the discovery stamp existed (Resident Evil 2026, Conjuring: Last
+    //    Rites, Baahubali: The Epic…): new to a viewer, old to the timestamp.
+    // Arrival order — "the new release should add the movie that was newly
+    // added" — with the premiere date only breaking ties.
+    const arrivalTs = (m) => {
+      const disc = typeof m.discoveredAt === 'number' && m.discoveredAt > 0 ? m.discoveredAt : 0;
+      if (disc) return disc;
+      const rel = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+      return !isNaN(rel) && rel > 0 ? rel : getItemRecency(m);
+    };
+    const premiereTs = (m) => {
+      const rel = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+      return !isNaN(rel) && rel > 0 ? rel : 0;
+    };
+    const allFresh = movies
+      .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isNewReleaseItem(m))
+      .sort((a, b) => {
+        // Newest cinematic releases first — release date is the clock.
+        const r = premiereTs(b) - premiereTs(a);
+        if (r !== 0) return r;
+        return (parseFloat(b.metadata?.rating || b.rating || 0)) - (parseFloat(a.metadata?.rating || a.rating || 0));
+      });
 
-    if (freshCandidates.length > 0) {
-      // Dedup all 7-day new releases so they are exclusive to this dedicated section
+    // 1a. Recently Added — what entered OUR app this week, arrival order.
+    const allRecent = movies
+      .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isRecentlyAddedItem(m) && !isNewReleaseItem(m))
+      .sort((a, b) => arrivalTs(b) - arrivalTs(a));
+    if (allRecent.length > 0) {
+      list.push({
+        id: 'recently-added',
+        title: 'Recently Added',
+        icon: '🆕',
+        genreId: null,
+        count: allRecent.length,
+        items: allRecent.slice(0, 24)
+      });
+    }
+
+    // 1b. Holiday collection — Christmas & festive titles (seasonal)
+    const holidayItems = movies
+      .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isHolidayItem(m))
+      .sort((a, b) => {
+        const ya = getMediaYear(a), yb = getMediaYear(b);
+        if (ya !== yb) return yb - ya;
+        return getItemRecency(b) - getItemRecency(a);
+      });
+    if (holidayItems.length > 0) {
+      list.push({
+        id: 'holiday',
+        title: '🎅 Holiday Movies',
+        icon: '🎅',
+        genreId: null,
+        count: holidayItems.length,
+        items: holidayItems.slice(0, 24)
+      });
+    }
+
+    if (allFresh.length > 0) {
+      // The shelf previews the newest 24; "See all" opens the full grid via
+      // the isNewReleaseItem filter. Only the previewed titles are claimed
+      // exclusively — a 75-day window must not starve the genre shelves.
+      const freshCandidates = allFresh.slice(0, 24);
       freshCandidates.forEach(m => assignedIds.add(m.id));
       list.push({
         id: 'new-releases',
-        title: 'New Releases (Last 7 Days)',
+        title: 'New Releases',
         icon: '✨',
         genreId: null,
-        count: freshCandidates.length,
+        count: allFresh.length,
         items: freshCandidates
+      });
+    }
+
+    // 1b. Indian Movies — a cross-cutting collection (no exclusive claim:
+    // Indian films also belong to their genre shelves below).
+    const indianItems = movies
+      .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isIndianTitle(m))
+      .sort((a, b) => {
+        const ya = getMediaYear(a), yb = getMediaYear(b);
+        if (ya !== yb) return yb - ya;
+        return getItemRecency(b) - getItemRecency(a);
+      });
+    if (indianItems.length > 0) {
+      list.push({
+        id: 'indian-movies',
+        title: '🇮🇳 Indian Movies',
+        icon: '🇮🇳',
+        genreId: null,
+        count: indianItems.length,
+        items: indianItems.slice(0, 24)
       });
     }
 
@@ -435,6 +546,9 @@ export default function AllMoviesView({
     for (const genre of genresList) {
       const match = movies.filter(m => {
         if (assignedIds.has(m.id)) return false;
+        // Graduation: a title lives in New Releases for its 30 days and
+        // only then joins its genre shelf — no simultaneous membership.
+        if (isNewReleaseItem(m)) return false;
         return (m._genres || []).includes(genre.id);
       });
 
@@ -491,71 +605,54 @@ export default function AllMoviesView({
 
   return (
     <div className="cat-catalog">
-      {/* Search, Filters & Sort Hub */}
-      <CatalogFilterHub
-        searchPlaceholder="Search movies…"
-        searchQuery={searchQuery}
-        onSearchChange={handleSearchChange}
-        genresList={genresList}
-        selectedGenres={selectedGenres}
-        toggleGenre={toggleGenre}
-        clearGenres={() => setSelectedGenres([])}
-        languagesList={languagesList}
-        selectedLanguages={selectedLanguages}
-        toggleLanguage={toggleLanguage}
-        clearLanguages={() => setSelectedLanguages([])}
-        sortOptions={SORT_OPTIONS}
-        sortBy={sortBy}
-        onSortChange={setSortBy}
-        extraControls={
-          <div className="cat-seg" role="group" aria-label="Layout">
+      {/* One All Movies entry — genre browsing lives in the section shelves below.
+          In sections view the row also carries the page title: it used to hold
+          only this button on the right, which left an empty band under the
+          header and gave the tab no identity of its own. */}
+      <div className='cat-all-row'>
+        {isShowingSections && (
+          <header className='cat-page-head'>
+            <span className='cat-page-eyebrow'>Browse by category</span>
+            <h1 className='cat-page-title'>Movies</h1>
+          </header>
+        )}
+        <button
+          type='button'
+          className={`cat-rail-chip ${viewLayout === 'grid' && !selectedSection && selectedGenres.length === 0 && selectedLanguages.length === 0 && !searchQuery.trim() ? 'is-active' : ''}`}
+          onClick={() => { setSelectedSection(null); setSelectedGenres([]); setSelectedLanguages([]); setSearchQuery(''); setViewLayout('grid'); }}
+        >
+          🎬 All Movies
+        </button>
+
+        {/* Sort — every grid (category, language, all) is sortable, most
+            useful as Highest Rated inside a category. */}
+        {!isShowingSections && (
+          <div className='cat-sort-wrap' ref={sortRef}>
             <button
-              type="button"
-              className={`cat-seg-btn ${isShowingSections ? 'is-active' : ''}`}
-              onClick={() => {
-                setSelectedGenres([]);
-                setSelectedLanguages([]);
-                setSelectedSection(null);
-                setSearchQuery('');
-                setViewLayout('sections');
-              }}
-              title="Categorized Sections"
-              aria-pressed={isShowingSections}
+              type='button'
+              className={`cat-rail-chip ${sortBy !== 'recent' ? 'is-active' : ''}`}
+              onClick={() => setShowSortMenu(prev => !prev)}
+              aria-expanded={showSortMenu}
             >
-              <LayoutGrid size={15} />
-              <span>Sections</span>
+              ⇅ Sort: {SORT_OPTIONS.find(o => o.id === sortBy)?.label || 'Latest'}
             </button>
-            <button
-              type="button"
-              className={`cat-seg-btn ${!isShowingSections && !selectedSection && viewMode === 'grid' ? 'is-active' : ''}`}
-              onClick={() => {
-                setSelectedSection(null);
-                setViewLayout('grid');
-                setViewMode('grid');
-              }}
-              title="Full 3-Column Grid"
-              aria-pressed={!isShowingSections && !selectedSection && viewMode === 'grid'}
-            >
-              <Grid size={15} />
-              <span>All Grid</span>
-            </button>
-            <button
-              type="button"
-              className={`cat-seg-btn ${!isShowingSections && !selectedSection && viewMode === 'list' ? 'is-active' : ''}`}
-              onClick={() => {
-                setSelectedSection(null);
-                setViewLayout('grid');
-                setViewMode('list');
-              }}
-              title="List View"
-              aria-pressed={!isShowingSections && !selectedSection && viewMode === 'list'}
-            >
-              <List size={15} />
-              <span>List</span>
-            </button>
+            {showSortMenu && (
+              <div className='cat-menu cat-menu--end cat-sort-menu'>
+                {SORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type='button'
+                    className={`cat-menu-item ${sortBy === opt.id ? 'is-selected' : ''}`}
+                    onClick={() => { setSortBy(opt.id); setShowSortMenu(false); }}
+                  >
+                    {sortBy === opt.id ? '✓ ' : ''}{opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        }
-      />
+        )}
+      </div>
 
       {/* Active Section Banner (New Releases / Top 10) */}
       {!isShowingSections && selectedSection && (
@@ -576,10 +673,10 @@ export default function AllMoviesView({
           </button>
           <div className="cat-genre-title-wrap">
             <h2 className="cat-genre-heading">
-              {selectedSection === 'new-releases' ? '✨ New Releases (Last 7 Days)' : '🏆 Top 10 on MovieFlix'}
+              {selectedSection === 'new-releases' ? '✨ New Releases' : selectedSection === 'recently-added' ? '🆕 Recently Added' : selectedSection === 'holiday' ? '🎅 Holiday Movies' : selectedSection === 'indian-movies' ? '🇮🇳 Indian Movies' : '🏆 Top 10 on MovieFlix'}
             </h2>
             <span className="cat-genre-sub">
-              {filteredMovies.length} {selectedSection === 'new-releases' ? 'new movies added this week' : 'top-rated blockbusters'}
+              {filteredMovies.length} {selectedSection === 'new-releases' ? 'released in the last 30 days' : selectedSection === 'recently-added' ? 'added to MovieFlix this week' : selectedSection === 'holiday' ? 'Christmas & holiday titles' : selectedSection === 'indian-movies' ? 'titles from Indian cinema' : 'top-rated blockbusters'}
             </span>
           </div>
         </div>

@@ -64,6 +64,10 @@ function HeroBillboard({
   useEffect(() => {
     if (total < 2 || interacting || reducedMotion) return undefined;
     const timer = setTimeout(() => {
+      // On TV browsers the remote drives everything through focus — a slide
+      // changing under the user's focus is disorienting, so it never
+      // auto-advances there (html.tv-mode, set by tvMode.js).
+      if (typeof document !== 'undefined' && document.documentElement.classList.contains('tv-mode')) return;
       setCurrentIndex((index + 1) % total);
     }, SLIDE_INTERVAL);
     return () => clearTimeout(timer);

@@ -1211,6 +1211,12 @@
 .pro-player-root .player-error-btn:hover { filter: brightness(1.08); }
 .pro-player-root .player-error-btn:active { transform: scale(0.97); }
 
+/* ERR-5: dead-title fallback — full-screen friendly state with a single
+   Back action. Sits above every other player layer; no looping animation. */
+.pro-player-root .ply-title-unavailable {
+  z-index: 80;
+}
+
 /* --------------------------------------------------------------------------
    Online subtitle search modal
    -------------------------------------------------------------------------- */
@@ -1659,4 +1665,18 @@
 .pro-player-root .sub-delete-btn:hover {
   color: #ff5b5b;
   background: rgba(255, 91, 91, 0.12);
+}
+
+
+/* Auto-hide the mouse pointer with the player chrome — a visible cursor over
+   a playing movie is exactly what every native player removes. The pointer
+   returns the instant the chrome does (any mouse move / key press). */
+.pro-player-root.chrome-hidden {
+  cursor: none;
+}
+.pro-player-root.chrome-hidden * {
+  cursor: none !important;
+}
+.pro-player-root.chrome-visible {
+  cursor: default;
 }

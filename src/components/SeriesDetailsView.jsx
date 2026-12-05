@@ -201,13 +201,17 @@ export default function SeriesDetailsView({
     if (!onPlayEpisode) return;
 
     const chosenVersion = audioVersions[selectedAudioVersion];
+    // Compare the chosen edition against the show's OWN subject id (not
+    // against "mb_<id>", which never matches). The show keeps its catalog id;
+    // a different edition travels as a preference and becomes ?audio=<id>.
+    const rowSubjectId = String(series?.subjectId || String(series?.id || '').replace(/^mb_/, ''));
+    const chosenId = chosenVersion ? String(chosenVersion.subjectId || '') : '';
+    const isOtherEdition = Boolean(chosenId && chosenId !== rowSubjectId && chosenId !== String(series?.id || ''));
     const seriesPayload = {
       ...series,
-      detailPath: chosenVersion?.detailPath || series.detailPath,
-      ...(chosenVersion?.subjectId && chosenVersion.subjectId !== series.id
+      ...(isOtherEdition
         ? {
-            id: `mb_${chosenVersion.subjectId}`,
-            subjectId: chosenVersion.subjectId,
+            preferredAudioSubjectId: chosenId,
             detailPath: chosenVersion.detailPath || series.detailPath
           }
         : {})
@@ -361,8 +365,10 @@ export default function SeriesDetailsView({
 
           {stars && (
             <p className="det-body-text" style={{ marginTop: 12, fontSize: '0.86rem' }}>
-              <strong style={{ color: '#ffffff' }}>Starring: </strong>
-              <span style={{ color: '#94a3b8' }}>{stars}</span>
+              {/* Theme tokens, not literal white / slate: those were invisible
+                  on the light theme's white page. */}
+              <strong className="det-starring-label">Starring: </strong>
+              <span className="det-starring-names">{stars}</span>
             </p>
           )}
         </section>

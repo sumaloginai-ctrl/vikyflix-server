@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 
+# Tool runtime artifacts (session hooks), never part of the app
+.mimosa/
+src/.mimosa/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

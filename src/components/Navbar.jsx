@@ -50,7 +50,8 @@ function Navbar({
     { id: 'movies', label: 'Movies' },
     { id: 'genres', label: 'Genres' },
     { id: 'languages', label: 'Languages' },
-    { id: 'watchlist', label: 'My List' }
+    // Spoken as a sentence: the bare count badge would make the name "My List1".
+    { id: 'watchlist', label: 'My List', said: watchlistCount > 0 ? `My List, ${watchlistCount} saved` : 'My List' }
   ];
 
   return (
@@ -85,10 +86,11 @@ function Navbar({
               className={`vf-nav-link ${activeTab === link.id ? 'is-active' : ''}`}
               onClick={() => onTabChange(link.id)}
               aria-current={activeTab === link.id ? 'page' : undefined}
+              aria-label={link.said || undefined}
             >
               <span>{link.label}</span>
               {link.id === 'watchlist' && watchlistCount > 0 && (
-                <span className="vf-nav-count">{watchlistCount}</span>
+                <span className="vf-nav-count" aria-hidden="true">{watchlistCount}</span>
               )}
             </button>
           ))}
@@ -108,7 +110,9 @@ function Navbar({
                 gap: '6px',
                 padding: '6px 12px',
                 borderRadius: '100px',
-                background: 'linear-gradient(135deg, #e50914, #ff2a55)',
+                // Same AA brand gradient as the primary buttons: the old
+                // #ff2a55 stop put the white label at 3.7:1.
+                background: 'linear-gradient(135deg, #e90f30, #b8001d)',
                 color: '#ffffff',
                 border: 'none',
                 fontWeight: 700,
@@ -122,25 +126,26 @@ function Navbar({
             </button>
           )}
 
-          {activeTab !== 'movies' && activeTab !== 'series' && (
-            <button
-              className="vf-nav-search"
-              onClick={onOpenSearch}
-              title="Search movies, series, genres…"
-              aria-label="Search"
-            >
-              <Search size={16} />
-              <span className="vf-nav-search-text desktop-only">Search titles, genres…</span>
-              <kbd className="vf-nav-search-kbd desktop-only">Ctrl K</kbd>
-            </button>
-          )}
+          {/* Search stays reachable on every tab. It used to be hidden on
+              Movies/Series because the old filter hub carried its own search
+              box — when the hub was replaced, those tabs lost search entirely. */}
+          <button
+            className="vf-nav-search"
+            onClick={onOpenSearch}
+            title="Search movies, series, genres…"
+            aria-label="Search"
+          >
+            <Search size={16} />
+            <span className="vf-nav-search-text desktop-only">Search titles, genres…</span>
+            <kbd className="vf-nav-search-kbd desktop-only">Ctrl K</kbd>
+          </button>
 
           <button
             className="vf-nav-icon"
             onClick={onRescan}
             disabled={isRescanning}
-            title="Rescan media library"
-            aria-label="Sync Media Library"
+            title="Sync catalog"
+            aria-label="Sync catalog"
           >
             <RefreshCw size={17} className={isRescanning ? 'vf-spin' : ''} />
           </button>

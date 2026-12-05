@@ -23,9 +23,9 @@
 
 .vf-nav.is-scrolled {
   height: 56px;
-  background: var(--bg-glass);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  /* Opaque, not blurred: a live 18px backdrop blur over scrolling content
+     repainted every frame and was the main scroll-jank source. */
+  background: rgba(7, 9, 15, 0.94);
   border-bottom-color: var(--border-subtle);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
 }
@@ -485,7 +485,11 @@
 
 .vf-dock-inner {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* One row, however many items the dock has. It was hard-coded to four
+     columns: with five items the fifth ("My List") wrapped onto a second row
+     and the dock doubled in height on every phone. auto-fit drops unused
+     tracks, so the items always share the full width. */
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
   align-items: center;
   width: 100%;
   max-width: 600px;

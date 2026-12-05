@@ -4,7 +4,11 @@ import { StatusBar } from '@capacitor/status-bar';
 // Legacy stylesheet first: every component stylesheet (shell/catalog/details/
 // home/player) and the Aurora system must be able to override it.
 import './App.css';
-import VideoPlayer from './VideoPlayer';
+// The player is its own bundle and loads when something is played: hls.js
+// alone is ~590 KB minified, a third of what every visitor used to download
+// before the first shelf could appear. An idle-time warm-up below means
+// pressing Play normally does not wait for it.
+const VideoPlayer = React.lazy(() => import('./VideoPlayer'));
 import Navbar from './components/Navbar';
 import BottomNav from './components/BottomNav';
 import HeroBillboard from './components/HeroBillboard';
@@ -16,9 +20,8 @@ import SeriesDetailsView from './components/SeriesDetailsView';
 import MovieDetailsView from './components/MovieDetailsView';
 import SearchModal from './components/SearchModal';
 import AppUpdateModal from './components/AppUpdateModal';
-import CuratorBento from './components/CuratorBento';
 import VikyFlixLogo from './components/VikyFlixLogo';
-import { decorateOnlineMovie, getItemRecency, isItemNew, cleanCatalogTitle, mapCatalogGenres } from './onlineLibrary';
+import { decorateOnlineMovie, getItemRecency, isItemNew, isNewReleaseItem, isRecentlyAddedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords } from './onlineLibrary';
 import { reportFailure, getSupportCode } from './telemetry.js';
 import {
   Film,
@@ -37,10 +40,11 @@ import {
   WifiOff,
   Clapperboard
 } from 'lucide-react';
-import { API_BASE, IS_NATIVE_APP } from './config';
+import { API_BASE, getApiBase, IS_NATIVE_APP } from './config';
 import { useTvNavigation, IS_TV } from './tv';
-import { consumeBack } from './backNav';
+import { consumeBack, backDepth, onBackDepthChange } from './backNav';
 import { getMediaPoster, formatCleanTitle } from './utils/mediaUtils';
+import { isCompactCatalog, expandCompactCatalog } from './catalogCompact';
 import Poster from './components/Poster';
 
 /**
@@ -90,8 +94,35 @@ const GENRE_RULES = [
   { id: 'Horror', label: 'Horror', icon: '👻', color: 'linear-gradient(135deg, #64748b, #334155)', keywords: ['horror', 'ghost', 'haunted', 'demon', 'zombie', 'monster', 'witch', 'possessed', 'slasher', 'vampire', 'terror', 'evil', 'conjuring', 'creepy', 'curse', 'nightmare', 'evil', 'blood', 'annabelle', 'insidious', 'nun', 'saw', 'scream', 'exorcist', 'it', 'quiet'] },
   { id: 'Romance', label: 'Romance', icon: '❤️', color: 'linear-gradient(135deg, #f43f5e, #e11d48)', keywords: ['romance', 'romantic', 'love', 'couple', 'affair', 'wedding', 'lover', 'passion', 'relationship', 'kiss', 'valentine', 'titanic', 'notebook', 'la la land', 'fault', 'me before you', 'pride', 'about time'] },
   { id: 'Crime', label: 'Crime', icon: '🕵️', color: 'linear-gradient(135deg, #475569, #1e293b)', keywords: ['crime', 'gangster', 'mafia', 'cartel', 'robbery', 'drug', 'police', 'mob', 'underworld', 'godfather', 'cop', 'prison', 'jail', 'law', 'heist', 'irishman', 'scarface', 'goodfellas', 'narcos', 'peaky', 'detective', 'fbi'] },
-  { id: 'Fantasy', label: 'Fantasy', icon: '🧙', color: 'linear-gradient(135deg, #a855f7, #7e22ce)', keywords: ['fantasy', 'magic', 'wizard', 'mythical', 'dragon', 'kingdom', 'fairy', 'legend', 'potter', 'rings', 'hobbit', 'beast', 'witch', 'lord of the rings', 'game of thrones', 'narnia', 'percy', 'avatar', 'aladdin', 'wonder'] }
+  { id: 'Fantasy', label: 'Fantasy', icon: '🧙', color: 'linear-gradient(135deg, #a855f7, #7e22ce)', keywords: ['fantasy', 'magic', 'wizard', 'mythical', 'dragon', 'kingdom', 'fairy', 'legend', 'potter', 'rings', 'hobbit', 'beast', 'witch', 'lord of the rings', 'game of thrones', 'narnia', 'percy', 'avatar', 'aladdin', 'wonder'] },
+  // Documentary & factual is its own shelf: ~3k documentaries, sports and
+  // music films previously appeared in NO genre section at all.
+  { id: 'Documentary', label: 'Documentary', icon: '🎞️', color: 'linear-gradient(135deg, #0891b2, #155e75)', keywords: ['documentary', 'biography', 'history', 'sport', 'sports', 'music', 'concert', 'true story', 'true crime'] }
 ];
+
+// Featured surfaces (Spotlight / Top 10 / Curated) must surface films people
+// recognise. No upstream signal identifies them (ratings are inflated across
+// the board, the popularity feed is junk-dominated), so these surfaces apply
+// an editorial layer: within the recent window, titles from major franchises
+// — or led by major stars — rank first, newest premiere first.
+const FEATURED_FRANCHISE_RE = /\b(resident evil|conjuring|insidious|jurassic|predator|alien|mission:? ?impossible|superman|batman|spider[- ]?man|avengers|deadpool|wolverine|gladiator|now you see me|tron|wicked|frankenstein|dracula|mummy|avatar|dune|star wars|john wick|ballerina|fast x|fast and furious|transformers|naked gun|the meg|bad boys|karate kid|final destination|inception|tenet|oppenheimer|titanic|baahubali|kantara|kgf|pushpa|rrr|salaar|jawan|pathaan|war 2|coolie|vikram|jailer|vettaiyan|indian 2|indian 3|vidaamuyarchi|good bad ugly|thug life|raja saab|akhanda|devara|game changer|kalki|dunki|tiger 3|singham|sooryavanshi|chhaava|sikandar|rajinikanth|ajith|suriya|allu arjun|prabhas|ram charan|mahesh babu|pawan kalyan|chiranjeevi|balakrishna|mammootty|mohanlal|dulquer|fahadh|shah rukh|salman|aamir|hrithik|ranbir|ranveer|akshay)\b/i;
+const NICHE_GENRE_RE = /^(documentary|music|musical|sport|sports|reality|talk[- ]?show|short|news|biography|history)$/i;
+
+/**
+ * What the screen shows between pressing Play and the player code arriving
+ * (the player is an on-demand bundle; on a warm cache this is never seen).
+ * A designed state, not a blank one: a short sentence on the surface the
+ * video is about to paint on. Back still closes it — it is the same
+ * "player open" state the back chain already knows.
+ */
+function PlayerBoot() {
+  return (
+    <div className="player-boot" role="status" aria-live="polite">
+      <div className="player-boot__bar" aria-hidden="true"><span /></div>
+      <p className="player-boot__text">Getting the player ready…</p>
+    </div>
+  );
+}
 
 // --- Catalog deduplication helpers (local + MovieBox editions) ---
 function _catalogYear(item) {
@@ -164,13 +195,14 @@ function dedupeCatalogItems(items) {
       kept._genres = genreList;
       if (kept.metadata) kept.metadata = { ...kept.metadata, genres: genreList };
     }
-    const langSet = new Set();
-    const langList = [];
-    for (const m of group) {
-      const ls = m?._languages || [];
-      if (Array.isArray(ls)) for (const l of ls) { if (!langSet.has(l)) { langSet.add(l); langList.push(l); } }
+    // Language = the PRIMARY card's classification only. Unioning languages
+    // across the group made a Tamil-dubbed sibling edition file an English
+    // film under "Tamil" (and vice versa) — dubs are audio options, not the
+    // film's category.
+    if (!Array.isArray(kept._languages) || kept._languages.length === 0) {
+      const withLang = group.find(m => Array.isArray(m?._languages) && m._languages.length > 0);
+      if (withLang) kept._languages = withLang._languages;
     }
-    if (langList.length) kept._languages = langList;
     const avMap = new Map();
     for (const m of group) {
       if (Array.isArray(m?.audioVersions)) {
@@ -271,7 +303,11 @@ function getMovieLanguages(movie) {
 // Catalog persistence keys + helper. (These were referenced but no longer
 // defined after a refactor — the ReferenceErrors silently froze client
 // catalog syncing: stamps never advanced and boot caches never persisted.)
-const CATALOG_CACHE_KEY = 'vikyflix_cached_catalog_v2';
+// Bumped to v3 with the language-category rebuild: rows cached by older
+// builds carry no originalLanguage stamps, so painting from them showed the
+// old (wrong) categories even after the fix shipped. The new key makes every
+// client drop its stale copy exactly once and re-fetch fresh rows.
+const CATALOG_CACHE_KEY = 'vikyflix_cached_catalog_v4';
 const CATALOG_STAMP_KEY = 'vikyflix_cached_catalog_synced_at';
 const CATALOG_DB_NAME = 'movieflix-catalog-db';
 const CATALOG_DB_STORE = 'catalog';
@@ -307,13 +343,47 @@ async function readFullCatalogCache() {
   }
 }
 
-async function writeFullCatalogCache(movies) {
+// The catalog is cached as the response TEXT, not as parsed objects. IndexedDB
+// clones a 70 MB string in ~0.15 s but 65,000 objects in ~0.7 s on the way in
+// and again on the way out (measured with the engine's own serialiser), so
+// the object cache made every launch pay more than parsing the text does —
+// and with the compact encoding the text is under a third of the size.
+// Older builds left their object cache under 'latest'; it is read once as a
+// fallback and then replaced.
+const CATALOG_TEXT_KEY = 'text';
+
+function parseCatalogText(text) {
+  try {
+    const data = JSON.parse(text);
+    return isCompactCatalog(data) ? expandCompactCatalog(data) : data;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function readCatalogTextCache() {
+  const db = await openCatalogDb();
+  if (!db) return null;
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(CATALOG_DB_STORE, 'readonly').objectStore(CATALOG_DB_STORE).get(CATALOG_TEXT_KEY);
+      request.onsuccess = () => resolve(typeof request.result?.text === 'string' ? request.result : null);
+      request.onerror = () => reject(request.error || new Error('Could not read catalog cache'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function writeCatalogTextCache(text, fetchedAt) {
   const db = await openCatalogDb();
   if (!db) return false;
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(CATALOG_DB_STORE, 'readwrite');
-      tx.objectStore(CATALOG_DB_STORE).put({ movies, savedAt: Date.now() }, 'latest');
+      const store = tx.objectStore(CATALOG_DB_STORE);
+      store.put({ text, fetchedAt, savedAt: Date.now() }, CATALOG_TEXT_KEY);
+      store.delete('latest');                       // the object cache of older builds
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error || new Error('Could not persist catalog cache'));
       tx.onabort = () => reject(tx.error || new Error('Catalog cache write aborted'));
@@ -327,6 +397,7 @@ async function writeFullCatalogCache(movies) {
 // Instant-boot snapshot kept in localStorage; the full catalog lives in
 // IndexedDB. Must stay small — localStorage has a ~5MB quota and a quota
 // throw used to skip the sync-stamp write below, freezing client updates.
+// Also the size of the first page a cold install paints from.
 const CATALOG_BOOT_LIMIT = 3000;
 
 function buildCatalogBootCache(list) {
@@ -367,9 +438,17 @@ export default function App() {
   const [movies, setMovies] = useState([]);
   const [series, setSeries] = useState([]);
   const readySignaledRef = useRef(false);
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'movies' | 'series' | 'genres' | 'languages' | 'watchlist'
+  // A tab in the URL hash (#movies, #series, #genres, #languages, #watchlist)
+  // reopens that tab, so a refresh keeps your place and the links are shareable.
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const t = String(window.location.hash || '').replace('#', '');
+      return ['movies', 'series', 'genres', 'languages', 'watchlist'].indexOf(t) >= 0 ? t : 'home';
+    } catch (e) {
+      return 'home';
+    }
+  }); // 'home' | 'movies' | 'series' | 'genres' | 'languages' | 'watchlist'
   
   // Navigation filters passed to the catalog views (quality dropdown removed)
   const [catalogInitialGenre, setCatalogInitialGenre] = useState(null);
@@ -407,27 +486,27 @@ export default function App() {
     } catch (e) {}
   }, []);
 
-  // Hardware Android Back Button & Edge Swipe Gesture Handling
+  // ---- Back navigation: one chain for every platform ----
+  // Android hardware back, the browser Back button and Back on a TV remote
+  // all unwind the same stack: player → update sheet → movie detail → series
+  // detail → search → drilled-in view → tab → exit. Until now only Android
+  // had this chain; in a browser, Back from a movie simply left the site.
+  const runBack = useCallback(() => {
+    if (activePlayingMovie) { setActivePlayingMovie(null); return true; }
+    if (showUpdateModal) { setShowUpdateModal(false); return true; }
+    if (selectedMovieForDetails) { setSelectedMovieForDetails(null); return true; }
+    if (selectedSeriesForDetails) { setSelectedSeriesForDetails(null); return true; }
+    if (isSearchOpen) { setIsSearchOpen(false); return true; }
+    if (consumeBack()) return true;          // a drilled-in view (e.g. a See All grid)
+    if (activeTab !== 'home') { setActiveTab('home'); return true; }
+    return false;
+  }, [activePlayingMovie, showUpdateModal, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, activeTab]);
+
   useEffect(() => {
     let listenerPromise = null;
     try {
       listenerPromise = CapApp.addListener('backButton', () => {
-        if (activePlayingMovie) {
-          setActivePlayingMovie(null);
-        } else if (selectedMovieForDetails) {
-          setSelectedMovieForDetails(null);
-        } else if (selectedSeriesForDetails) {
-          setSelectedSeriesForDetails(null);
-        } else if (isSearchOpen) {
-          setIsSearchOpen(false);
-        } else if (consumeBack()) {
-          // an internal view state (e.g. a See All section) handled the back
-          return;
-        } else if (activeTab !== 'home') {
-          setActiveTab('home');
-        } else {
-          CapApp.exitApp();
-        }
+        if (!runBack()) CapApp.exitApp();
       });
     } catch (e) {}
 
@@ -436,7 +515,113 @@ export default function App() {
         listenerPromise.then(l => l && l.remove && l.remove()).catch(() => {});
       }
     };
-  }, [activePlayingMovie, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, activeTab]);
+  }, [runBack]);
+
+  // Warm the player bundle once the first screen is up and the main thread
+  // has nothing urgent left: after the shelves have settled, then at idle.
+  // Boot never pays for it, and by the time Play is pressed it is in cache.
+  useEffect(() => {
+    let idleId = 0;
+    const warm = () => { import('./VideoPlayer').catch(() => {}); };
+    const ric = typeof window !== 'undefined' && window.requestIdleCallback;
+    const timer = setTimeout(() => {
+      idleId = ric ? window.requestIdleCallback(warm, { timeout: 6000 }) : setTimeout(warm, 0);
+    }, 4000);
+    return () => {
+      clearTimeout(timer);
+      if (ric) window.cancelIdleCallback(idleId); else clearTimeout(idleId);
+    };
+  }, []);
+
+  // ---- Browser history mirror ----
+  // Every layer the user opens gets one history entry, so Back/Forward and
+  // the TV remote behave like a native app instead of leaving the site.
+  const [drillDepth, setDrillDepth] = useState(() => backDepth());
+  useEffect(() => onBackDepthChange(setDrillDepth), []);
+  const navDepth =
+    (activePlayingMovie ? 1 : 0) + (showUpdateModal ? 1 : 0) +
+    (selectedMovieForDetails ? 1 : 0) + (selectedSeriesForDetails ? 1 : 0) +
+    (isSearchOpen ? 1 : 0) + drillDepth + (activeTab !== 'home' ? 1 : 0);
+  const navDepthRef = useRef(navDepth);
+  navDepthRef.current = navDepth;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const runBackRef = useRef(runBack);
+  runBackRef.current = runBack;
+  const syncHistoryRef = useRef(() => {});
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history || !window.history.pushState) return undefined;
+    const pushedRef = { at: 0 };
+    const unwinding = { on: false };
+    let lastTabUrl = null;
+
+    const depthOf = (state) => (state && typeof state.mfNav === 'number' ? state.mfNav : 0);
+
+    // Keep the address bar honest: the current tab is reflected in the hash,
+    // so a refresh (or a bookmark) lands back on the same tab.
+    const syncTabUrl = () => {
+      const tab = activeTabRef.current;
+      if (tab === lastTabUrl) return;
+      lastTabUrl = tab;
+      const base = window.location.pathname + window.location.search;
+      try {
+        window.history.replaceState({ mfNav: pushedRef.at }, '', tab === 'home' ? base : `${base}#${tab}`);
+      } catch (e) {}
+    };
+
+    // Make the number of history entries match the number of open layers.
+    const sync = () => {
+      if (unwinding.on) return;                         // a traversal is already in flight
+      const target = navDepthRef.current;
+      if (target > pushedRef.at) {
+        for (let i = pushedRef.at; i < target; i++) window.history.pushState({ mfNav: i + 1 }, '');
+        pushedRef.at = target;
+      } else if (target < pushedRef.at) {
+        // A layer was closed through the UI: drop its entry without also
+        // running the back chain (the layer is already gone).
+        unwinding.on = true;
+        window.history.back();
+        return;
+      }
+      syncTabUrl();
+    };
+
+    const onPop = () => {
+      const at = depthOf(window.history.state);
+      if (unwinding.on) {
+        unwinding.on = false;
+        pushedRef.at = at;
+        if (pushedRef.at > navDepthRef.current) {
+          unwinding.on = true;
+          window.history.back();
+          return;
+        }
+        sync();
+        return;
+      }
+      if (at > pushedRef.at) {                          // Forward: nothing to reopen
+        pushedRef.at = at;
+        return;
+      }
+      pushedRef.at = at;
+      runBackRef.current();
+    };
+
+    try {
+      if (depthOf(window.history.state) !== 0) window.history.replaceState({ mfNav: 0 }, '');
+    } catch (e) {}
+    syncHistoryRef.current = sync;
+    window.addEventListener('popstate', onPop);
+    sync();
+    return () => {
+      syncHistoryRef.current = () => {};
+      window.removeEventListener('popstate', onPop);
+    };
+  }, []);
+  // Re-sync when the tab changes too: moving between two tabs keeps the same
+  // depth, and the address bar has to follow the tab you are actually on.
+  useEffect(() => { syncHistoryRef.current(); }, [navDepth, activeTab]);
 
 
   // Theme & Watchlist State
@@ -499,7 +684,6 @@ export default function App() {
   const fetchMovies = async () => {
     setMovies([]);
     setSeries([]);
-    setLoading(false);
     setLoadError(false);
     if (!readySignaledRef.current) {
       readySignaledRef.current = true;
@@ -549,16 +733,41 @@ export default function App() {
               /Android/i.test(navigator.userAgent)
             );
             if (!localCode && isNative) {
-              localCode = 1;
+              // Retry once — right after an update reinstall the Capacitor
+              // bridge can lag, and an unreadable version must not trigger
+              // the "update available" modal on an already-newer build.
+              await new Promise(r => setTimeout(r, 1500));
+              if (window.AndroidStreamBridge?.getAppVersionCode) {
+                try { localCode = window.AndroidStreamBridge.getAppVersionCode(); } catch (e) {}
+              }
+              if (!localCode) {
+                try {
+                  const info2 = await CapApp.getInfo();
+                  localCode = parseInt(info2.build, 10) || 0;
+                } catch (e) {}
+              }
+            }
+            if (!localCode && isNative) {
+              // Still unreadable: if we just installed exactly this server
+              // version, we're almost certainly on it — don't nag.
+              const installedCode = parseInt(localStorage.getItem('vf_installed_version_code') || '0', 10);
+              if (installedCode === serverCode) return false;
+              console.warn('[AppUpdate] Local version unreadable — skipping prompt this cycle');
+              return false;
             }
 
             console.log(`[AppUpdate] Server: ${serverCode}, Local: ${localCode}, isNative: ${isNative}`);
 
-            if (serverCode > localCode && isNative) {
-              setAvailableUpdate(data);
-              setShowUpdateModal(true);
-              return true;
+            if (!(serverCode > localCode && isNative)) {
+              // Healthy check says we're current — close any stale modal that
+              // an earlier failed read left open (the update-nag loop fix).
+              setAvailableUpdate(null);
+              setShowUpdateModal(false);
+              return false;
             }
+            setAvailableUpdate(data);
+            setShowUpdateModal(true);
+            return true;
           }
         } catch (e) {}
       }
@@ -576,7 +785,7 @@ export default function App() {
         setTimeout(() => setCatalogUpdateToast(null), 5000);
       }
     } catch (err) {
-      alert('Error refreshing media library');
+      alert('Error syncing the catalog');
     } finally {
       setIsRescanning(false);
     }
@@ -635,9 +844,16 @@ export default function App() {
   // Online library (MovieBox catalog) — instant boot from a compact local
   // snapshot, then a freshness-checked sync against the live server.
   const [catalogUpdateToast, setCatalogUpdateToast] = useState(null);
+  // How much of the catalog is on screen, published as html[data-catalog]:
+  // "empty" | "partial" (the boot snapshot or a cold start's first page — the
+  // newest few thousand titles) | "full". Tests wait for "full" before
+  // asserting on search or counts, and styles can flag a partial state.
+  const [catalogScope, setCatalogScope] = useState(null);
   const [onlineTitles, setOnlineTitles] = useState(() => {
     try {
       localStorage.removeItem('vikyflix_cached_catalog'); // Clean legacy stale cache
+      localStorage.removeItem('vikyflix_cached_catalog_v2');
+      localStorage.removeItem('vikyflix_cached_catalog_v3'); // 500-item truncated snapshot // pre-language-rebuild rows
       const cached = localStorage.getItem(CATALOG_CACHE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
@@ -650,6 +866,12 @@ export default function App() {
   useEffect(() => { onlineTitlesRef.current = onlineTitles; }, [onlineTitles]);
   const catalogHydratedRef = useRef(false);      // full live catalog loaded this session?
   const catalogFetchInFlightRef = useRef(false);
+  const catalogPageOnlyRef = useRef(false);      // only the cold-start first page is showing
+  useEffect(() => {
+    // Until a sync says otherwise, whatever titles are on screen are a partial
+    // catalog (the boot snapshot).
+    document.documentElement.setAttribute('data-catalog', catalogScope || (onlineTitles.length ? 'partial' : 'empty'));
+  }, [catalogScope, onlineTitles.length]);
 
   const fetchCatalog = useCallback(async (force = false) => {
     if (catalogFetchInFlightRef.current) return false;
@@ -684,32 +906,82 @@ export default function App() {
       })();
       const syncedAt = readCatalogSyncedAt();
 
-      const catalogQs = force ? '?refresh=1' : '';
+      // TV browsers/weak devices: parse a bounded catalog (the server
+      // returns the most recent N with the true total). 40 MB of JSON on a
+      // TV chip froze the UI and made remote presses feel dead.
+      const TV_UA = /SMART-TV|SmartTV|Tizen|Web0S|WebOS|Android ?TV|BRAVIA|AFT|CrKey|GoogleTV|AppleTV|HbbTV|Viera|NetCast|Philips/i;
+      const isTvDevice = TV_UA.test(navigator.userAgent || '');
+      const catalogQs = (limit, withForce) => [
+        withForce && force ? 'refresh=1' : '',
+        limit ? `limit=${limit}` : (isTvDevice ? 'limit=6000' : ''),
+        // The compact encoding (web/src/catalogCompact.js): the same catalog,
+        // a fifth smaller and quicker to read. A server that predates it
+        // ignores the parameter and answers in the full format, which is
+        // read just the same.
+        'compact=1',
+      ].filter(Boolean).join('&');
       const candidates = [
-        { url: `${API_BASE}/api/moviebox/catalog${catalogQs}`, timeout: force ? 120000 : 90000 },
-        { url: `https://vikyflix.uk/api/moviebox/catalog${catalogQs}`, timeout: force ? 120000 : 90000 },
+        { base: `${API_BASE}/api/moviebox/catalog`, timeout: force ? 120000 : 90000 },
+        { base: 'https://vikyflix.uk/api/moviebox/catalog', timeout: force ? 120000 : 90000 },
         // Always-on cloud fallback (Render): catalog + updates keep working
         // when the build PC is offline. Playback itself resolves on-device.
-        { url: `https://vikyflix-server.onrender.com/api/moviebox/catalog${catalogQs}`, timeout: 90000 }
+        { base: 'https://vikyflix-server.onrender.com/api/moviebox/catalog', timeout: 90000 }
       ];
+      // As before, the deadline guards the connection phase; the body of a
+      // multi-megabyte download is allowed to take as long as the network
+      // needs. The small first page below opts into a deadline on both.
+      // Returns the parsed catalog and the response text (kept for the cache).
+      const loadCatalog = async (url, timeout, deadlineCoversBody = false) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeout);
+        let res;
+        try {
+          res = await fetch(url, { signal: ctrl.signal, cache: 'no-cache' });
+        } finally {
+          if (!deadlineCoversBody) clearTimeout(timer);
+        }
+        try {
+          if (!res.ok) return null;
+          const text = await res.text();
+          const data = parseCatalogText(text);
+          return data ? { data, text } : null;
+        } finally {
+          if (deadlineCoversBody) clearTimeout(timer);
+        }
+      };
 
+      // Cold install (nothing cached on this device yet): paint from the
+      // newest few thousand titles as soon as the first server that answers
+      // is in, then carry on for the whole catalog below. The page is neither
+      // stamped nor persisted, so the full sync always follows it; if that
+      // sync then fails on every tier, the `finally` below says so instead of
+      // leaving a silently partial catalog.
+      if (!hasBootCache && !onlineTitlesRef.current.length) {
+        for (const { base } of candidates) {
+          try {
+            const page = (await loadCatalog(`${base}?${catalogQs(CATALOG_BOOT_LIMIT, false)}`, 20000, true))?.data;
+            const list = Array.isArray(page?.movies) ? page.movies : [];
+            if (!list.length) continue;
+            onlineTitlesRef.current = list;
+            catalogPageOnlyRef.current = true;
+            setCatalogScope('partial');
+            setOnlineTitles(list);
+            break;
+          } catch (err) {
+            // The next tier gets its chance; the full fetch decides success.
+          }
+        }
+      }
 
       const tried = new Set();
-      for (const { url, timeout } of candidates) {
+      for (const { base, timeout } of candidates) {
+        const url = `${base}?${catalogQs(0, true)}`;
         if (tried.has(url)) continue; // API_BASE can already be the production domain
         tried.add(url);
         try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), timeout);
-          let res;
-          try {
-            res = await fetch(url, { signal: ctrl.signal, cache: 'no-cache' });
-          } finally {
-            clearTimeout(timer);
-          }
-          if (!res.ok) continue;
-
-          const data = await res.json();
+          const loaded = await loadCatalog(url, timeout);
+          if (!loaded) continue;
+          const { data, text } = loaded;
           const list = Array.isArray(data.movies) ? data.movies : (Array.isArray(data) ? data : []);
           if (!list.length) continue;
 
@@ -732,9 +1004,12 @@ export default function App() {
           setOnlineTitles(list);
           onlineTitlesRef.current = list;
           catalogHydratedRef.current = true;
-          // Keep the full catalog in IndexedDB (not localStorage's small quota)
-          // so future cold starts can meta-check and avoid re-downloading it.
-          writeFullCatalogCache(list).catch((err) => console.warn('[CatalogSync] Could not persist full catalog cache:', err));
+          catalogPageOnlyRef.current = false;
+          setCatalogScope('full');
+          // Keep the catalog in IndexedDB as text (not localStorage's small
+          // quota) so future cold starts can meta-check and avoid
+          // re-downloading it.
+          writeCatalogTextCache(text, incomingAt).catch((err) => console.warn('[CatalogSync] Could not persist catalog cache:', err));
           // Stamp FIRST and independently: if the boot-cache write ever hits
           // a storage quota, sync state must still advance.
           try { localStorage.setItem(CATALOG_STAMP_KEY, String(incomingAt || Date.now())); } catch (e) {}
@@ -756,6 +1031,13 @@ export default function App() {
         // monitor needs the signal before a user reports it.
         setLoadError(true);
         reportFailure({ cls: 'catalog_fetch_failed', kind: 'all_tiers_failed', route: '/api/moviebox/catalog' });
+      } else if (catalogPageOnlyRef.current) {
+        // Only the cold-start first page arrived: the shelves show the newest
+        // few thousand titles. Say so — a quietly partial catalog is how
+        // "the movie count is too low" complaints start.
+        reportFailure({ cls: 'catalog_fetch_failed', kind: 'first_page_only', route: '/api/moviebox/catalog' });
+        setCatalogUpdateToast('Showing the newest titles for now — the full catalog did not load. Sync catalog to retry.');
+        setTimeout(() => setCatalogUpdateToast(null), 10000);
       }
       catalogFetchInFlightRef.current = false;
     }
@@ -765,14 +1047,26 @@ export default function App() {
     let cancelled = false;
     const hydrateAndSync = async () => {
       try {
-        const cachedFullCatalog = await readFullCatalogCache();
-        if (!cancelled && cachedFullCatalog.length) {
-          onlineTitlesRef.current = cachedFullCatalog;
+        // Preferred: the text cache (cheap to read, see writeCatalogTextCache).
+        let cachedList = null;
+        const cachedText = await readCatalogTextCache();
+        if (!cancelled && cachedText) {
+          const fromText = parseCatalogText(cachedText.text);
+          if (Array.isArray(fromText?.movies) && fromText.movies.length) cachedList = fromText.movies;
+        }
+        if (!cancelled && !cachedList) {
+          // Once, for installs whose cache was written by an older build.
+          const legacy = await readFullCatalogCache();
+          if (Array.isArray(legacy) && legacy.length) cachedList = legacy;
+        }
+        if (!cancelled && cachedList) {
+          onlineTitlesRef.current = cachedList;
           catalogHydratedRef.current = true;
-          setOnlineTitles(cachedFullCatalog);
+          setCatalogScope('full');
+          setOnlineTitles(cachedList);
         }
       } catch (err) {
-        console.warn('[CatalogSync] Full catalog cache unavailable; fetching fresh catalog:', err);
+        console.warn('[CatalogSync] Catalog cache unavailable; fetching fresh catalog:', err);
       }
       if (!cancelled) fetchCatalog(false);
     };
@@ -822,33 +1116,38 @@ function _isExcludedItemImpl(t) {
     const desc = String(t.metadata?.summary || t.description || '');
     const country = String(t.countryName || '');
     const langs = (t._languages || []).join(' ');
+    // One keyword scan for every rule below (see scanPolicyKeywords). Rules
+    // that read only the title and synopsis re-check a keyword that turned up
+    // solely in the language list against those two fields, so each verdict
+    // is exactly the original rule's (qa/content-filter-parity.mjs).
+    const hit = scanPolicyKeywords(title, desc, langs);
+    const any = (...words) => words.some(w => hit.has(w));
+    const inText = (re, words) => words.some(w => hit.has(w)) && (re.test(title) || re.test(desc));
     // Bengali / Bangla
-    if (/\b(bengali|bangla)\b/i.test(title) || /\b(bengali|bangla)\b/i.test(desc) || /\b(bengali|bangla)\b/i.test(langs)) return true;
+    if (any('bengali', 'bangla')) return true;
     if (/[\u0980-\u09FF]/.test(title) || /[\u0980-\u09FF]/.test(desc)) return true;
     if (/bangladesh/i.test(country)) return true;
     // Urdu / Pakistani
-    if (/\burdu\b/i.test(title) || /\burdu\b/i.test(desc) || /\burdu\b/i.test(langs)) return true;
+    if (any('urdu')) return true;
     if (/pakistan/i.test(country) && !/india/i.test(title)) return true;
     // Nigerian / Nollywood / African Web Uploads
     if (/nigeria|ghana|ivory coast|côte d'ivoire|congo|cameroon|south africa|kenya|tanzania|uganda|zambia|zimbabwe|senegal|ethiopia|mozambique|botswana|namibia|rwanda|somalia/i.test(country)) return true;
-    if (/\b(nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood|african movie)\b/i.test(title) ||
-        /\b(nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood|african movie)\b/i.test(desc)) return true;
+    if (inText(/\b(nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood|african movie)\b/i, ['nollywood', 'yoruba', 'igbo', 'hausa', 'naija', 'nigerian', 'ghallywood', 'african movie'])) return true;
     // Exclude unrated 0.0 titles
     const rVal = parseFloat(t.metadata?.rating || t.rating);
     if (!isNaN(rVal) && rVal <= 0) return true;
     if (t.rating === '0.0' || t.rating === '0') return true;
     if (!country && (!t.rating || rVal <= 0)) return true;
     // Indonesian
-    if (/indonesia/i.test(country) || /\b(indonesia|indonesian|bahasa|sinetron)\b/i.test(title) || /\b(indonesia|indonesian|bahasa|sinetron)\b/i.test(desc)) return true;
+    if (/indonesia/i.test(country) || inText(/\b(indonesia|indonesian|bahasa|sinetron)\b/i, ['indonesia', 'indonesian', 'bahasa', 'sinetron'])) return true;
     // Philippines / Filipino / Tagalog
-    if (/philippines|filipino|tagalog/i.test(country) || /\b(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye|calapan)\b/i.test(title) || /\b(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye|calapan)\b/i.test(desc)) return true;
+    if (/philippines|filipino|tagalog/i.test(country) || inText(/\b(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye|calapan)\b/i, ['philippines', 'filipino', 'tagalog', 'pinoy', 'vivaone', 'vivamax', 'teleserye', 'calapan'])) return true;
 
     // Punjabi / Pollywood
-    if (/\b(punjabi|pollywood)\b/i.test(title) || /\b(punjabi|pollywood)\b/i.test(desc) || /\b(punjabi|pollywood)\b/i.test(langs)) return true;
+    if (any('punjabi', 'pollywood')) return true;
     if (/[\u0A00-\u0A7F]/.test(title) || /[\u0A00-\u0A7F]/.test(desc)) return true;
     // Marathi
-    if (/\bmarathi\b/i.test(title) || /\bmarathi\b/i.test(desc) || /\bmarathi\b/i.test(langs)) return true;
-    return false;
+    return any('marathi');
   }
 
   const isExcludedItem = (t) => _isExcludedItemImpl(t) || (t && __foreignTitle(t.title));
@@ -868,9 +1167,12 @@ function _isExcludedItemImpl(t) {
 
   // The merged catalog pools for the dedicated pages (online movies + series),
   // sorted strictly with the newest year and most recent releases first!
+  // onlineDecorated is policy-filtered where it is built (see above), so only
+  // the local-library items need the scan here; it used to run over every
+  // online title a second time.
   const allCatalogMovies = useMemo(
     () => {
-      const combined = [...decoratedMovies, ...onlineDecorated.filter(t => t.subjectType !== 2)].filter(m => !isExcludedItem(m));
+      const combined = [...decoratedMovies.filter(m => !isExcludedItem(m)), ...onlineDecorated.filter(t => t.subjectType !== 2)];
       const deduped = dedupeCatalogItems(combined);
       return deduped.sort((a, b) => {
         const ya = getMediaYear(a);
@@ -883,7 +1185,7 @@ function _isExcludedItemImpl(t) {
   );
   const allCatalogSeries = useMemo(
     () => {
-      const combined = [...decoratedSeries, ...onlineDecorated.filter(t => t.subjectType === 2)].filter(s => !isExcludedItem(s));
+      const combined = [...decoratedSeries.filter(s => !isExcludedItem(s)), ...onlineDecorated.filter(t => t.subjectType === 2)];
       const deduped = dedupeCatalogItems(combined);
       return deduped.sort((a, b) => {
         const ya = getMediaYear(a);
@@ -1028,81 +1330,138 @@ function _isExcludedItemImpl(t) {
       .slice(0, 18);
   }, [unifiedCatalog, itemHasPoster]);
 
-  // 1. Hero Spotlight movies (strictly 5 curated top movies)
-  const heroSpotlightMovies = useMemo(() => {
-    if (!allCatalogMovies.length) return [];
-    const withPoster = allCatalogMovies.filter(itemHasPoster);
-    const pool = withPoster.length >= 5 ? withPoster : allCatalogMovies;
-    const sorted = [...pool]
-      .filter(m => {
-        const genres = (m._genres || m.genres || []).map(g => String(g).toLowerCase());
-        if (genres.includes('reality') || genres.includes('talk-show')) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const rA = parseFloat(a.metadata?.rating || a.rating || 0);
-        const rB = parseFloat(b.metadata?.rating || b.rating || 0);
-        if (rA >= 6.0 && rB < 6.0) return -1;
-        if (rB >= 6.0 && rA < 6.0) return 1;
-        const ya = parseInt(a.metadata?.year || a.year) || 0;
-        const yb = parseInt(b.metadata?.year || b.year) || 0;
-        if (ya !== yb) return yb - ya;
-        const recA = getItemRecency(a);
-        const recB = getItemRecency(b);
-        if (recA !== recB) return recB - recA;
-        return rB - rA;
-      });
-    return sorted.slice(0, 5);
+  // The chart leads with what's actually watched on MovieFlix (server's
+  // activity log, last 7 days, ranked by watch time). The source's own
+  // ratings and vote counts are uniformly inflated for low-exposure titles,
+  // so no rating-derived ranking is credible; real usage leads, and the
+  // premiere-based list below fills in until the watch log matures.
+  const [watchChart, setWatchChart] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      fetch(getApiBase() + '/api/moviebox/top-chart', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(d => { if (alive && d && Array.isArray(d.items)) setWatchChart(d); })
+        .catch(() => {});
+    };
+    load();
+    const t = setInterval(load, 5 * 60000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+
+  // 1. Hero Spotlight — the best of what's NEW: recent premieres and fresh
+  // arrivals with a real community rating. The old pool was the whole
+  // catalog, so blanket arrival stamps surfaced obscure re-added rows
+  // ("The History of Concrete") over actual new releases.
+  const notableRecents = useMemo(() => {
+    const now = Date.now();
+    const relTs = (m) => m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+    const discTs = (m) => typeof m.discoveredAt === 'number' ? m.discoveredAt : 0;
+    const rating = (m) => parseFloat(m.metadata?.rating || m.rating || 0) || 0;
+    // Future-dated rows (source junk "2027") never enter — they would pin
+    // the spotlight's top slot forever in a newest-first sort.
+    const futureCut = Date.now() + 2 * 86400000;
+    return allCatalogMovies.filter(m => {
+      const rel = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+      if (rel > futureCut) return false;
+      if (!itemHasPoster(m) || m.posterDead) return false;
+      const genres = (m._genres || m.genres || []).map(g => String(g).toLowerCase());
+      if (genres.includes('reality') || genres.includes('talk-show')) return false;
+      const r = rating(m);
+      if (r < 4.5 || r > 9.5) return false;          // source junk: unrated or inflated
+      const inPremiere = relTs(m) > 0 && now - relTs(m) <= 30 * 86400000;
+      const inArrival = discTs(m) > 0 && now - discTs(m) <= 10 * 86400000;
+      return inPremiere || inArrival;
+    });
   }, [allCatalogMovies, itemHasPoster]);
+
+  const heroSpotlightMovies = useMemo(() => {
+    if (watchChart && watchChart.sufficient && watchChart.items.length) {
+      const byId = new Map(allCatalogMovies.map(m => [String(m.id || m.subjectId || ''), m]));
+      const charted = watchChart.items
+        .map(c => byId.get(String(c.mediaId || '')))
+        .filter(Boolean);
+      if (charted.length >= 3) return charted.slice(0, 5);
+    }
+    // The spotlight is THE LATEST: the newest premieres of the last 3
+    // months, strictly by premiere date. No franchise weighting, no rating
+    // ordering — newest first, rating only breaks exact-date ties.
+    const relTs = (m) => m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+    const rating = (m) => parseFloat(m.metadata?.rating || m.rating || 0) || 0;
+    const isNiche = (m) => (m._genres || m.genres || []).some(g => NICHE_GENRE_RE.test(String(g)));
+    return [...notableRecents]
+      .filter(m => !isNiche(m) && relTs(m) > 0 && relTs(m) <= Date.now() + 2 * 86400000 && Date.now() - relTs(m) <= 90 * 86400000)
+      .sort((a, b) => {
+        const r = relTs(b) - relTs(a);
+        if (r !== 0) return r;
+        return rating(b) - rating(a);
+      })
+      .slice(0, 5);
+  }, [notableRecents, watchChart, allCatalogMovies]);
 
   // 2. Top 10 Blockbusters (strictly 10)
   // Top 10 — ROLLING. Ranking only among recently released/added titles so
   // the shelf refreshes as new films arrive; all-time greats only fill the
   // remaining slots. (Before this, the whole catalog was ranked by all-time
   // rating, so the list could not change for months.)
+
   const top10Movies = useMemo(() => {
-    const withPoster = allCatalogMovies.filter(itemHasPoster);
+    if (watchChart && watchChart.sufficient && watchChart.items.length) {
+      const byId = new Map(allCatalogMovies.map(m => [String(m.id || m.subjectId || ''), m]));
+      const charted = watchChart.items
+        .map(c => byId.get(String(c.mediaId || '')))
+        .filter(Boolean);
+      if (charted.length >= 5) return charted.slice(0, 10);
+    }
+    // Top 10 = the highest-rated titles among NEW movies (premiered within
+    // 30 days or just arrived). Rating leads, newest breaks ties — the
+    // chart refreshes by itself as new movies update and collect ratings.
     const now = Date.now();
-    const RECENT_WINDOW = 45 * 86400000; // 45 days
-    const tsOf = (m) => {
-      // Anchor recency on when the title entered the catalog when known.
-      if (typeof m.discoveredAt === 'number' && m.discoveredAt > 0) return m.discoveredAt;
-      const t = getItemRecency(m);
-      return t > 0 ? t : 0;
-    };
-    const rank = (pool) => [...pool]
+    const relTs = (m) => m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+    const discTs = (m) => typeof m.discoveredAt === 'number' ? m.discoveredAt : 0;
+    const rating = (m) => parseFloat(m.metadata?.rating || m.rating || 0) || 0;
+    const pool = allCatalogMovies.filter(m => {
+      if (!itemHasPoster(m) || m.posterDead) return false;
+      if (rating(m) < 4.5 || rating(m) > 9.9) return false;
+      return (relTs(m) > 0 && now - relTs(m) <= 30 * 86400000) ||
+             (discTs(m) > 0 && now - discTs(m) <= 10 * 86400000);
+    });
+    const isNiche = (m) => (m._genres || m.genres || []).some(g => NICHE_GENRE_RE.test(String(g)));
+    return [...pool]
+      .filter(m => !isNiche(m))
       .sort((a, b) => {
-        // Real ratings only (unrated titles carry null now, not a fake 7.5).
-        const rA = parseFloat(a.metadata?.rating || a.rating) || 0;
-        const rB = parseFloat(b.metadata?.rating || b.rating) || 0;
-        if (rB !== rA) return rB - rA;
-        return tsOf(b) - tsOf(a);
+        const r = rating(b) - rating(a);
+        if (r !== 0) return r;
+        return Math.max(discTs(b), relTs(b)) - Math.max(discTs(a), relTs(a));
       })
       .slice(0, 10);
-    const fresh = withPoster.filter(m => now - tsOf(m) <= RECENT_WINDOW && tsOf(m) > 0);
-    const list = rank(fresh);
-    if (list.length < 10) {
-      const seen = new Set(list.map(m => m.id));
-      for (const m of rank(withPoster)) {
-        if (list.length >= 10) break;
-        if (!seen.has(m.id)) { list.push(m); seen.add(m.id); }
-      }
-    }
-    return list;
-  }, [allCatalogMovies, itemHasPoster]);
+  }, [allCatalogMovies, itemHasPoster, watchChart]);
 
-  // 3. New Releases — strictly titles released/added within the last 7 days (1 week).
-  // Once the 7 days pass, they graduate out of this shelf and into their respective genres.
+  // 3. New Releases — premiered recently OR just arrived on the source.
+  // A pure 7-day-discovery window hid every big title captured before the
+  // discovery stamp existed (Resident Evil 2026, Conjuring: Last Rites,
+  // Baahubali: The Epic…): new to a viewer, old to the timestamp.
   const freshReleasesShelf = useMemo(() => {
-    // Lead with the titles discovered most recently — a film that entered the
-    // catalog today belongs at the FRONT of New Releases even if it premiered
-    // months ago (release-date sorting used to bury it at the rail's end).
-    const discoveryTs = (m) => (typeof m.discoveredAt === 'number' && m.discoveredAt > 0)
-      ? m.discoveredAt
-      : getItemRecency(m);
+    // New Releases = cinema/release date within 30 days, newest first.
+    const premiereTs = (m) => {
+      const rel = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
+      return !isNaN(rel) && rel > 0 ? rel : 0;
+    };
     return unifiedCatalog
-      .filter(m => isItemNew(m) && itemHasPoster(m) && !isExcludedItem(m) && parseFloat(m.metadata?.rating || m.rating || 0) > 0)
-      .sort((a, b) => discoveryTs(b) - discoveryTs(a))
+      .filter(m => isNewReleaseItem(m) && itemHasPoster(m) && !m.posterDead && !isExcludedItem(m))
+      .sort((a, b) => {
+        const r = premiereTs(b) - premiereTs(a);
+        if (r !== 0) return r;
+        return (parseFloat(b.metadata?.rating || b.rating || 0)) - (parseFloat(a.metadata?.rating || a.rating || 0));
+      })
+      .slice(0, 24);
+  }, [unifiedCatalog, itemHasPoster]);
+
+  // Recently Added = what entered OUR app this week, arrival order.
+  const recentlyAddedShelf = useMemo(() => {
+    return unifiedCatalog
+      .filter(m => isRecentlyAddedItem(m) && !isNewReleaseItem(m) && itemHasPoster(m) && !m.posterDead && !isExcludedItem(m))
+      .sort((a, b) => (b.discoveredAt || 0) - (a.discoveredAt || 0))
       .slice(0, 24);
   }, [unifiedCatalog, itemHasPoster]);
 
@@ -1118,7 +1477,19 @@ function _isExcludedItemImpl(t) {
       // Strictly Indian cinema origin (not Hollywood/foreign movies dubbed into South languages)
       const isIndianOrigin = m.countryName === 'India' || (!m.countryName && !m._online) || ['Kollywood', 'Tollywood', 'Mollywood', 'Sandalwood'].includes(m._industry);
       if (!isIndianOrigin) return false;
-      return (m._languages || []).some(l => ['Tamil', 'Telugu', 'Malayalam', 'Kannada'].includes(l));
+      // The original-language stamp is the primary signal, but hundreds of
+      // Indian films carry no authoritative stamp (their detail feed never
+      // flags the original edition). A South-language AUDIO edition on an
+      // Indian film is itself strong evidence — Comrade Kalyan ships Tamil,
+      // Hindi, Kannada and Malayalam dubs. Without this they vanish from
+      // the shelf entirely.
+      if ((m._allLanguages || m._languages || []).some(l => ['Tamil', 'Telugu', 'Malayalam', 'Kannada'].includes(l))) return true;
+      // Dub evidence is a FALLBACK for unstamped films only — a Hindi film
+      // with South dubs is still a Hindi film (Jhaad Phoonk leaked in here).
+      if (m.originalLanguage === 'Hindi') return false;
+      if (/\[\s*hindi\s*\]|\bhindi\b\s*$/i.test(String(m.title || ''))) return false;
+      const dubLangs = (m.audioVersions || []).map(a => a.language);
+      return dubLangs.some(l => ['Tamil', 'Telugu', 'Malayalam', 'Kannada'].includes(l));
     }),
     [buildMixedShelf]
   );
@@ -1155,7 +1526,7 @@ function _isExcludedItemImpl(t) {
   const langCounts = useMemo(() => {
     const counts = {};
     for (const m of unifiedCatalog) {
-      for (const l of (m._languages || [])) {
+      for (const l of (m._allLanguages || m._languages || [])) {
         counts[l] = (counts[l] || 0) + 1;
       }
     }
@@ -1164,10 +1535,63 @@ function _isExcludedItemImpl(t) {
 
   // Curators' Choice Bento Block items
   const curatorBentoData = useMemo(() => {
-    const featured = top10Movies[1] || allCatalogMovies[1] || null;
-    const secondary = [allCatalogMovies[3], allCatalogMovies[4]].filter(Boolean);
+    // Curated draws straight from the chart pool — the old secondary picks
+    // came from the year-sorted catalog and surfaced obscure docs.
+    const featured = top10Movies[1] || top10Movies[0] || allCatalogMovies[1] || null;
+    const secondary = [top10Movies[3], top10Movies[4]].filter(Boolean);
     return { featured, secondary };
   }, [top10Movies, allCatalogMovies]);
+
+  // Indian Movies shelf — country India or an Indian-language original.
+  const indianMoviesShelf = useMemo(() => {
+    const INDIAN = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Punjabi', 'Gujarati', 'Marathi', 'Bengali'];
+    const isIndian = (m) => {
+      if (String(m.countryName || '').trim() === 'India') return true;
+      if (INDIAN.includes(m.originalLanguage || '')) return true;
+      return (m._languages || []).some(l => INDIAN.includes(l));
+    };
+    return unifiedCatalog
+      .filter(m => isIndian(m) && itemHasPoster(m) && !isExcludedItem(m))
+      .sort((a, b) => {
+        const ya = getMediaYear(a);
+        const yb = getMediaYear(b);
+        if (ya !== yb) return yb - ya;
+        return getItemRecency(b) - getItemRecency(a);
+      })
+      .slice(0, 18);
+  }, [unifiedCatalog, itemHasPoster]);
+
+  // Holiday collection — Christmas & festive, seasonal shelf.
+  const holidayShelf = useMemo(() => {
+    return unifiedCatalog
+      .filter(m => isHolidayItem(m) && itemHasPoster(m) && !isExcludedItem(m))
+      .sort((a, b) => {
+        const ya = getMediaYear(a);
+        const yb = getMediaYear(b);
+        if (ya !== yb) return yb - ya;
+        return getItemRecency(b) - getItemRecency(a);
+      })
+      .slice(0, 18);
+  }, [unifiedCatalog, itemHasPoster]);
+
+
+  // Home mirrors the Movies page: one shelf per genre, same order.
+  const homeGenreShelves = useMemo(() => {
+    const shelves = [];
+    for (const g of GENRE_RULES) {
+      const items = unifiedCatalog
+        .filter(m => (m._genres || []).includes(g.id) && itemHasPoster(m) && !isExcludedItem(m) && !isNewReleaseItem(m))
+        .sort((a, b) => {
+          const ya = getMediaYear(a);
+          const yb = getMediaYear(b);
+          if (ya !== yb) return yb - ya;
+          return getItemRecency(b) - getItemRecency(a);
+        })
+        .slice(0, 18);
+      if (items.length >= 2) shelves.push({ id: g.id, title: g.label + ' Movies', icon: g.icon, items });
+    }
+    return shelves;
+  }, [unifiedCatalog, itemHasPoster]);
 
   return (
     <div className="cine-platform-root">
@@ -1197,7 +1621,7 @@ function _isExcludedItemImpl(t) {
           onRescan={handleRescan}
           isRescanning={isRescanning}
           watchlistCount={watchlist.length}
-          onReplayIntro={() => setShowIntro(true)}
+          onReplayIntro={() => window.location.reload()}
           updateAvailable={Boolean(availableUpdate)}
           onOpenUpdate={() => setShowUpdateModal(true)}
         />
@@ -1219,8 +1643,10 @@ function _isExcludedItemImpl(t) {
 
       {/* Main Experience Viewport */}
       <main className={`cine-main-viewport ${activeTab === 'home' || selectedSeriesForDetails || selectedMovieForDetails ? 'is-bleed' : ''}`}>
-        {/* Branded first-load state */}
-        {loading && !movies.length && !onlineTitles.length && !loadError && (
+        {/* Branded first-load state. Shown until the first titles exist: it
+            used to depend on `loading`, which is cleared at boot, so a cold
+            start showed an empty viewport until the catalog page arrived. */}
+        {!movies.length && !onlineTitles.length && !loadError && !selectedSeriesForDetails && !selectedMovieForDetails && (
           <div className="vf-splash" role="status" aria-live="polite">
             <div className="vf-splash-mark" style={{ background: 'transparent', boxShadow: 'none' }}>
               <VikyFlixLogo size={38} variant="mark" animated glow />
@@ -1238,7 +1664,9 @@ function _isExcludedItemImpl(t) {
             <p style={{ opacity: 0.65, fontSize: '0.75rem', marginTop: '0.25rem' }}>
               Support code: {getSupportCode()}
             </p>
-            <button className="hero-btn-primary" onClick={() => { fetchMovies(); fetchAdminStats(); }}>
+            {/* Retry must actually re-request the catalog; fetchMovies alone
+                only clears flags (the button did nothing visible). */}
+            <button className="hero-btn-primary" onClick={() => { setLoadError(false); fetchMovies(); fetchCatalog(true); }}>
               Retry Connection
             </button>
           </div>
@@ -1304,20 +1732,7 @@ function _isExcludedItemImpl(t) {
               />
             )}
 
-            {/* Genre quick-strip — one tap into any mood */}
-            <div className="vf-genre-strip" role="toolbar" aria-label="Browse by genre">
-              {GENRE_RULES.map((genre) => (
-                <button
-                  key={genre.id}
-                  type="button"
-                  className="vf-genre-chip"
-                  onClick={() => navigateToAllMovies({ genre: genre.id })}
-                >
-                  <span aria-hidden="true">{genre.icon}</span>
-                  <span>{genre.label}</span>
-                </button>
-              ))}
-            </div>
+
 
             {/* Content Rails Container */}
             <div className="cine-shelves-container">
@@ -1380,10 +1795,10 @@ function _isExcludedItemImpl(t) {
                 </ShelfRow>
               )}
 
-              {/* 2. New Releases — strictly titles released/added within the last 7 days */}
+              {/* 2. New Releases — premiered recently or just arrived on the source */}
               {freshReleasesShelf.length > 0 && (
                 <ShelfRow
-                  title="New Releases (Last 7 Days)"
+                  title="New Releases"
                   icon="✨"
                   count={`${freshReleasesShelf.length} titles`}
                   onViewAll={() => navigateToAllMovies({ section: 'new-releases' })}
@@ -1461,26 +1876,16 @@ function _isExcludedItemImpl(t) {
                 </ShelfRow>
               )}
 
-              {/* Asymmetrical Curators' Choice Bento Block */}
-              {curatorBentoData.featured && (
-                <CuratorBento
-                  featuredItem={curatorBentoData.featured}
-                  secondaryItems={curatorBentoData.secondary}
-                  onPlay={handlePlayAnyMedia}
-                  onOpenDetails={handleOpenMovieDetails}
-                  watchlist={watchlist}
-                  onToggleWatchlist={toggleWatchlist}
-                />
-              )}
 
-              {/* 4. High-Octane Action & Thrillers */}
-              {actionShelf.length > 0 && (
-                <ShelfRow 
-                  title="Action & Thrillers" 
-                  icon="💥" 
-                  onViewAll={() => navigateToAllMovies({ genre: 'Action' })}
+
+              {/* 1b. Recently Added — titles that just entered our catalog */}
+              {recentlyAddedShelf.length > 0 && (
+                <ShelfRow
+                  title="Recently Added"
+                  icon="🆕"
+                  onViewAll={() => navigateToAllMovies({ section: 'recently-added' })}
                 >
-                  {actionShelf.map((item) => isSeriesItem(item) ? (
+                  {recentlyAddedShelf.map((item) => isSeriesItem(item) ? (
                     <HomeSeriesCard
                       key={item.id}
                       show={item}
@@ -1498,11 +1903,36 @@ function _isExcludedItemImpl(t) {
                 </ShelfRow>
               )}
 
-              {/* 5. South Cinema Gems */}
+              {/* Holiday collection — Christmas & festive titles */}
+              {holidayShelf.length > 0 && (
+                <ShelfRow
+                  title="🎅 Holiday Movies"
+                  icon="🎅"
+                  onViewAll={() => navigateToAllMovies({ section: 'holiday' })}
+                >
+                  {holidayShelf.map((item) => isSeriesItem(item) ? (
+                    <HomeSeriesCard
+                      key={item.id}
+                      show={item}
+                      onOpen={handleOpenSeriesDetails}
+                      onPlayEpisode={handlePlayEpisode}
+                    />
+                  ) : (
+                    <MovieCard
+                      key={item.id}
+                      movie={item}
+                      onPlay={handlePlayAnyMedia}
+                      onOpenDetails={handleOpenMovieDetails}
+                    />
+                  ))}
+                </ShelfRow>
+              )}
+
+              {/* South Cinema Gems — kept ahead of the genre rows */}
               {southCinemaShelf.length > 0 && (
-                <ShelfRow 
-                  title="South Cinema Gems" 
-                  icon="⭐" 
+                <ShelfRow
+                  title="South Cinema Gems"
+                  icon="⭐"
                   onViewAll={() => navigateToAllMovies({ language: 'Tamil' })}
                 >
                   {southCinemaShelf.map((item) => isSeriesItem(item) ? (
@@ -1523,14 +1953,14 @@ function _isExcludedItemImpl(t) {
                 </ShelfRow>
               )}
 
-              {/* 6. Sci-Fi & Mind-Bending Worlds */}
-              {sciFiShelf.length > 0 && (
-                <ShelfRow 
-                  title="Sci-Fi & Fantasy" 
-                  icon="🚀" 
-                  onViewAll={() => navigateToAllMovies({ genre: 'Sci-Fi' })}
+              {/* Indian Movies — all Indian-language cinema */}
+              {indianMoviesShelf.length > 0 && (
+                <ShelfRow
+                  title="Indian Movies"
+                  icon="🇮🇳"
+                  onViewAll={() => navigateToAllMovies({ section: 'indian-movies' })}
                 >
-                  {sciFiShelf.map((item) => isSeriesItem(item) ? (
+                  {indianMoviesShelf.map((item) => isSeriesItem(item) ? (
                     <HomeSeriesCard
                       key={item.id}
                       show={item}
@@ -1548,14 +1978,15 @@ function _isExcludedItemImpl(t) {
                 </ShelfRow>
               )}
 
-              {/* 7. Dark Thrillers & Mystery */}
-              {thrillerShelf.length > 0 && (
-                <ShelfRow 
-                  title="Dark Thrillers & Mystery" 
-                  icon="🔍" 
-                  onViewAll={() => navigateToAllMovies({ genre: 'Thriller' })}
+              {/* Genre shelves — one row per genre, mirroring the Movies page */}
+              {homeGenreShelves.map((shelf) => (
+                <ShelfRow
+                  key={shelf.id}
+                  title={shelf.title}
+                  icon={shelf.icon}
+                  onViewAll={() => navigateToAllMovies({ genre: shelf.id })}
                 >
-                  {thrillerShelf.map((item) => isSeriesItem(item) ? (
+                  {shelf.items.map((item) => isSeriesItem(item) ? (
                     <HomeSeriesCard
                       key={item.id}
                       show={item}
@@ -1571,7 +2002,7 @@ function _isExcludedItemImpl(t) {
                     />
                   ))}
                 </ShelfRow>
-              )}
+              ))}
             </div>
           </div>
         )}
@@ -1704,7 +2135,7 @@ function _isExcludedItemImpl(t) {
             {/* Preview shelves per language — drawn from the merged catalog */}
             <div className="cine-shelves-container">
               {LANGUAGE_CARDS.map((lang) => {
-                const langMovies = allCatalogMovies.filter(m => (m._languages || []).includes(lang.name)).slice(0, 8);
+                const langMovies = allCatalogMovies.filter(m => (m._allLanguages || m._languages || []).includes(lang.name)).slice(0, 8);
                 if (langMovies.length === 0) return null;
                 return (
                   <ShelfRow
@@ -1800,12 +2231,14 @@ function _isExcludedItemImpl(t) {
         onOpenSeriesDetails={handleOpenSeriesDetails}
       />
 
-      {/* Pro Video Player */}
+      {/* Pro Video Player (on-demand bundle — see the lazy import at the top) */}
       {activePlayingMovie && (
-        <VideoPlayer
-          movie={activePlayingMovie}
-          onClose={() => setActivePlayingMovie(null)}
-        />
+        <React.Suspense fallback={<PlayerBoot />}>
+          <VideoPlayer
+            movie={activePlayingMovie}
+            onClose={() => setActivePlayingMovie(null)}
+          />
+        </React.Suspense>
       )}
 
       {/* User-confirmed APK download handoff */}

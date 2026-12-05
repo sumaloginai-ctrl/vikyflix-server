@@ -51,6 +51,19 @@ export default function CatalogFilterHub({
     setShowSortMenu(false);
   }, []);
 
+  // Remotes: Back/Escape must close an open dropdown — on a TV browser an
+  // open menu otherwise traps the D-pad.
+  useEffect(() => {
+    if (!showGenreMenu && !showLanguageMenu && !showSortMenu) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' || e.key === 'GoBack' || e.keyCode === 461 || e.keyCode === 10009) {
+        closeAllMenus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showGenreMenu, showLanguageMenu, showSortMenu, closeAllMenus]);
+
   // Phones open the dropdowns anchored to the button instead of the
   // desktop's absolute-under-the-row mode.
   const [isPhone, setIsPhone] = useState(false);

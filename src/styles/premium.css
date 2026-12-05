@@ -4,22 +4,30 @@
    Pure overrides: removing this file's import restores the old UI.
    ============================================================ */
 
-/* ---------- Design tokens ---------- */
-:root {
+/* ---------- Design tokens (dark canvas) ----------
+   Declared once for the root AND for the "dark islands": surfaces that stay
+   cinematic under the light theme as well (the player, the home hero, the
+   genre and language tiles). A custom property that references another one
+   is resolved where it is declared, so an island has to redeclare the whole
+   set rather than only the base tints. */
+:root,
+html[data-theme="light"] :is(.pro-player-root, .home-hero, .universe-tile-card, .lang-hub-card) {
   --pm-bg-0: #04050a;
   --pm-bg-1: #070912;
   --pm-bg-2: #0b0e1a;
   --pm-ink: #f4f6fb;
-  --pm-ink-dim: rgba(244, 246, 251, 0.64);
-  --pm-ink-faint: rgba(244, 246, 251, 0.4);
+  --pm-ink-dim: var(--pm-nw244-64);
+  /* The year/genre line under every title and the shelf counts use "faint".
+     At 0.4 it measured 3.6:1 on the canvas; 0.56 clears AA with room. */
+  --pm-ink-faint: rgba(244, 246, 251, 0.56);
   --pm-accent: #e8102e;
   --pm-accent-soft: rgba(232, 16, 46, 0.16);
   --pm-amber: #ff8a3c;
   --pm-gold: #f6c453;
-  --pm-line: rgba(255, 255, 255, 0.08);
-  --pm-line-strong: rgba(255, 255, 255, 0.16);
+  --pm-line: var(--pm-nw255-08);
+  --pm-line-strong: var(--pm-nw255-16);
   --pm-glass: rgba(12, 15, 25, 0.74);
-  --pm-glass-soft: rgba(255, 255, 255, 0.045);
+  --pm-glass-soft: var(--pm-nw255-045);
   --pm-radius-xl: 24px;
   --pm-radius-lg: 18px;
   --pm-radius-md: 13px;
@@ -30,6 +38,39 @@
   --pm-font-body: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --pm-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --pm-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Near-white tints. In the dark set each is the literal it replaced
+     (white or off-white "ink" at a given alpha); the light set carries the
+     same alpha with ink instead, so dimmed text and hairlines stay legible. */
+  --pm-nw255-035: rgba(255, 255, 255, 0.035);
+  --pm-nw255-038: rgba(255, 255, 255, 0.038);
+  --pm-nw255-045: rgba(255, 255, 255, 0.045);
+  --pm-nw255-05: rgba(255, 255, 255, 0.05);
+  --pm-nw255-06: rgba(255, 255, 255, 0.06);
+  --pm-nw255-07: rgba(255, 255, 255, 0.07);
+  --pm-nw255-075: rgba(255, 255, 255, 0.075);
+  --pm-nw255-08: rgba(255, 255, 255, 0.08);
+  --pm-nw255-09: rgba(255, 255, 255, 0.09);
+  --pm-nw255-1: rgba(255, 255, 255, 0.1);
+  --pm-nw255-12: rgba(255, 255, 255, 0.12);
+  --pm-nw255-14: rgba(255, 255, 255, 0.14);
+  --pm-nw255-16: rgba(255, 255, 255, 0.16);
+  --pm-nw255-18: rgba(255, 255, 255, 0.18);
+  --pm-nw255-2: rgba(255, 255, 255, 0.2);
+  --pm-nw255-22: rgba(255, 255, 255, 0.22);
+  --pm-nw255-25: rgba(255, 255, 255, 0.25);
+  --pm-nw255-32: rgba(255, 255, 255, 0.32);
+  --pm-nw244-4: rgba(244, 246, 251, 0.4);
+  --pm-nw244-42: rgba(244, 246, 251, 0.42);
+  --pm-nw236-58: rgba(236, 240, 248, 0.58);
+  --pm-nw236-6: rgba(236, 240, 248, 0.6);
+  --pm-nw244-64: rgba(244, 246, 251, 0.64);
+  --pm-nw244-74: rgba(244, 246, 251, 0.74);
+  --pm-nw230-82: rgba(230, 234, 242, 0.82);
+  /* Text that must stay white in both themes (it sits on accent colour). */
+  --pm-on-accent: #ffffff;
+  /* Strong text that was pure white on the dark canvas and follows the
+     theme: the wordmark, active nav link, chip hover/active states. */
+  --pm-ink-solid: #ffffff;
 }
 
 /* ---------- Global canvas & typography ---------- */
@@ -59,15 +100,15 @@ h1, h2, h3, h4, h5,
 }
 ::selection {
   background: rgba(232, 16, 46, 0.45);
-  color: #fff;
+  color: var(--pm-on-accent);
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-color: var(--pm-nw255-14) transparent;
 }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--pm-nw255-12);
   border-radius: 99px;
 }
 *::-webkit-scrollbar-track { background: transparent; }
@@ -81,7 +122,9 @@ h1, h2, h3, h4, h5,
   font-family: var(--pm-font-display) !important;
   letter-spacing: 0.01em !important;
 }
-.vf-word-viky { color: #fff !important; }
+/* The "MOVIE" half of the wordmark follows the theme's ink; "FLIX" is the
+   accent gradient. In light mode a white "MOVIE" was invisible. */
+.vf-word-viky { color: var(--pm-ink-solid) !important; }
 .vf-word-flix {
   background: linear-gradient(92deg, var(--pm-accent) 10%, var(--pm-amber) 90%);
   -webkit-background-clip: text;
@@ -106,7 +149,7 @@ h1, h2, h3, h4, h5,
 }
 .vf-nav-links button[class*="active"],
 .vf-nav-link.is-active {
-  color: #fff !important;
+  color: var(--pm-ink-solid) !important;
   background: linear-gradient(135deg, rgba(232, 16, 46, 0.22), rgba(255, 138, 60, 0.12)) !important;
   box-shadow: inset 0 0 0 1px rgba(232, 16, 46, 0.35);
 }
@@ -118,7 +161,7 @@ h1, h2, h3, h4, h5,
 }
 .vf-nav-search:hover {
   border-color: var(--pm-line-strong) !important;
-  background: rgba(255, 255, 255, 0.07) !important;
+  background: var(--pm-nw255-07) !important;
   box-shadow: 0 0 0 3px rgba(232, 16, 46, 0.08);
 }
 .vf-nav-update-btn {
@@ -144,17 +187,32 @@ h1, h2, h3, h4, h5,
   font-weight: 800 !important;
   line-height: 1.02 !important;
   letter-spacing: -0.03em !important;
-  text-shadow: 0 8px 40px rgba(0, 0, 0, 0.65);
-  background: linear-gradient(180deg, #ffffff 30%, rgba(255, 255, 255, 0.72) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent !important;
+  /* Always white: the title sits on darkened artwork in both themes. The old
+     gradient used transparent text + background-clip, which renders as DARK
+     text on engines/WebViews without background-clip support (TV browsers
+     especially) — the spotlight title vanished into the backdrop. Plain
+     white with a strong shadow reads everywhere. */
+  color: var(--pm-on-accent) !important;
+  -webkit-text-fill-color: var(--pm-on-accent) !important;
+  background: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  text-shadow: 0 8px 40px rgba(0, 0, 0, 0.75), 0 2px 10px rgba(0, 0, 0, 0.55);
+  /* The 2-line clamp needs overflow:hidden, which cut the bottoms off g, j,
+     p, q and y: a 67px line box here is 69px tall but the glyphs need 76px.
+     Padding inside the clip shows the descenders; the negative margin gives
+     the space back so the meta line below does not move. */
+  padding-bottom: 0.1em !important;
+  margin-bottom: -0.1em !important;
 }
 .home-hero__eyebrow-tag {
-  background: linear-gradient(135deg, var(--pm-accent), var(--pm-amber)) !important;
-  -webkit-background-clip: text !important;
-  background-clip: text !important;
-  color: transparent !important;
+  /* Plain gold, not gradient-clipped text: background-clip:text renders as
+     dark or invisible text on engines that lack it (older TV browsers). */
+  color: var(--pm-gold) !important;
+  -webkit-text-fill-color: var(--pm-gold) !important;
+  background: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
   font-family: var(--pm-font-body) !important;
   font-weight: 800 !important;
   letter-spacing: 0.22em !important;
@@ -170,7 +228,10 @@ h1, h2, h3, h4, h5,
   backdrop-filter: blur(8px);
 }
 .home-hero__meta {
-  color: var(--pm-ink-dim) !important;
+  /* Over-artwork ink: --pm-ink-dim folds to rgb(186,186,191) over the hero
+     scrim and measured 4.1:1 on the TV layout; the full ink clears 7:1
+     there, on any backdrop art (audit 2026-12-02). */
+  color: var(--pm-ink) !important;
   font-size: 0.92rem !important;
   letter-spacing: 0.01em;
 }
@@ -184,7 +245,7 @@ h1, h2, h3, h4, h5,
 }
 .home-hero__poster-card:hover {
   transform: rotate(0deg) scale(1.03);
-  box-shadow: var(--pm-shadow-lift), 0 0 0 1px rgba(255, 255, 255, 0.22), 0 0 60px -10px rgba(232, 16, 46, 0.5) !important;
+  box-shadow: var(--pm-shadow-lift), 0 0 0 1px var(--pm-nw255-22), 0 0 60px -10px rgba(232, 16, 46, 0.5) !important;
 }
 
 /* Buttons */
@@ -199,14 +260,16 @@ h1, h2, h3, h4, h5,
 }
 .vf-btn.primary,
 .hero-btn-primary {
-  background: linear-gradient(135deg, #ff2445 0%, var(--pm-accent) 45%, #d40a24 100%) !important;
-  box-shadow: 0 12px 34px -10px rgba(232, 16, 46, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
-  color: #fff !important;
+  /* Every stop of this gradient keeps white text above AA 4.5:1. The old
+     start (#ff2445) measured 3.3:1. */
+  background: linear-gradient(135deg, #e90f30 0%, #d90c28 55%, #b8001d 100%) !important;
+  box-shadow: 0 12px 34px -10px rgba(232, 16, 46, 0.65), inset 0 1px 0 var(--pm-nw255-2) !important;
+  color: var(--pm-on-accent) !important;
 }
 .vf-btn.primary:hover,
 .hero-btn-primary:hover {
   transform: translateY(-2px) scale(1.02);
-  box-shadow: 0 18px 44px -12px rgba(232, 16, 46, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
+  box-shadow: 0 18px 44px -12px rgba(232, 16, 46, 0.8), inset 0 1px 0 var(--pm-nw255-25) !important;
 }
 .vf-btn.primary:active,
 .hero-btn-primary:active {
@@ -214,13 +277,13 @@ h1, h2, h3, h4, h5,
 }
 .hero-btn-secondary,
 .vf-btn.secondary {
-  background: rgba(255, 255, 255, 0.07) !important;
+  background: var(--pm-nw255-07) !important;
   border: 1px solid var(--pm-line-strong) !important;
   color: var(--pm-ink) !important;
   backdrop-filter: blur(14px);
 }
 .hero-btn-secondary:hover {
-  background: rgba(255, 255, 255, 0.12) !important;
+  background: var(--pm-nw255-12) !important;
   transform: translateY(-2px);
 }
 
@@ -271,9 +334,9 @@ h1, h2, h3, h4, h5,
   transition: all 0.2s ease !important;
 }
 .home-shelf__see-all:hover {
-  color: #fff !important;
+  color: var(--pm-ink-solid) !important;
   border-color: var(--pm-line-strong) !important;
-  background: rgba(255, 255, 255, 0.09) !important;
+  background: var(--pm-nw255-09) !important;
 }
 .home-shelf__arrow {
   background: rgba(10, 12, 20, 0.7) !important;
@@ -329,7 +392,7 @@ h1, h2, h3, h4, h5,
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.1) 50%, transparent 60%);
+  background: linear-gradient(105deg, transparent 40%, var(--pm-nw255-1) 50%, transparent 60%);
   transform: translateX(-120%);
   transition: transform 0.65s ease;
   z-index: 3;
@@ -365,14 +428,14 @@ h1, h2, h3, h4, h5,
 }
 .vf-genre-chip:hover {
   transform: translateY(-2px);
-  color: #fff !important;
+  color: var(--pm-ink-solid) !important;
   border-color: rgba(232, 16, 46, 0.5) !important;
   background: var(--pm-accent-soft) !important;
 }
 .universe-tile-card {
   border-radius: var(--pm-radius-lg) !important;
   overflow: hidden;
-  box-shadow: var(--pm-shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+  box-shadow: var(--pm-shadow-lift), inset 0 1px 0 var(--pm-nw255-16) !important;
   transition: transform 0.3s var(--pm-ease-out), box-shadow 0.3s ease !important;
 }
 .universe-tile-card:hover {
@@ -383,7 +446,7 @@ h1, h2, h3, h4, h5,
   content: '';
   position: absolute;
   inset: 0;
-  background: radial-gradient(120% 90% at 20% 0%, rgba(255, 255, 255, 0.18), transparent 55%);
+  background: radial-gradient(120% 90% at 20% 0%, var(--pm-nw255-18), transparent 55%);
   pointer-events: none;
 }
 .universe-tile-name {
@@ -415,17 +478,17 @@ h1, h2, h3, h4, h5,
   transition: all 0.2s ease !important;
 }
 .cat-chip-btn:hover {
-  color: #fff !important;
+  color: var(--pm-ink-solid) !important;
   background: var(--pm-glass-soft) !important;
 }
 .cat-chip-btn.is-active {
-  color: #fff !important;
+  color: var(--pm-ink-solid) !important;
   border-color: rgba(232, 16, 46, 0.55) !important;
   background: var(--pm-accent-soft) !important;
 }
 .cat-chip-count {
   background: var(--pm-accent) !important;
-  color: #fff !important;
+  color: var(--pm-on-accent) !important;
   border-radius: 99px;
   font-weight: 700;
 }
@@ -441,7 +504,7 @@ h1, h2, h3, h4, h5,
   border-radius: var(--pm-radius-sm) !important;
   transition: background 0.15s ease !important;
 }
-.cat-menu-item:hover { background: rgba(255, 255, 255, 0.06) !important; }
+.cat-menu-item:hover { background: var(--pm-nw255-06) !important; }
 .cat-menu-item.is-selected { color: var(--pm-amber) !important; }
 .cat-active {
   background: var(--pm-glass-soft) !important;
@@ -451,10 +514,10 @@ h1, h2, h3, h4, h5,
 .chip-pill {
   border-radius: 99px !important;
   border: 1px solid var(--pm-line-strong) !important;
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: var(--pm-nw255-05) !important;
   transition: all 0.18s ease !important;
 }
-.chip-pill:hover { background: rgba(255, 255, 255, 0.1) !important; }
+.chip-pill:hover { background: var(--pm-nw255-1) !important; }
 
 /* ---------- Search modal ---------- */
 .sr-backdrop {
@@ -466,10 +529,10 @@ h1, h2, h3, h4, h5,
   background: linear-gradient(180deg, rgba(15, 18, 29, 0.97), rgba(8, 10, 17, 0.97)) !important;
   border: 1px solid var(--pm-line-strong) !important;
   border-radius: var(--pm-radius-xl) !important;
-  box-shadow: 0 60px 140px -30px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 60px 140px -30px rgba(0, 0, 0, 0.95), inset 0 1px 0 var(--pm-nw255-08) !important;
 }
 .sr-field {
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: var(--pm-nw255-05) !important;
   border: 1px solid var(--pm-line) !important;
   border-radius: 99px !important;
   transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
@@ -488,7 +551,7 @@ h1, h2, h3, h4, h5,
   transition: background 0.16s ease, transform 0.16s var(--pm-ease-out) !important;
 }
 .sr-item:hover, .sr-item.is-active {
-  background: rgba(255, 255, 255, 0.06) !important;
+  background: var(--pm-nw255-06) !important;
 }
 .sr-item.is-active {
   box-shadow: inset 3px 0 0 var(--pm-accent);
@@ -517,11 +580,22 @@ h1, h2, h3, h4, h5,
 }
 .sr-esc, .sr-clear { border-radius: 99px !important; }
 
+/* ---------- Search rows on touch: the rows must line up ----------
+   Poster heights followed each artwork's own aspect ratio (ragged rows),
+   the keyboard enter-hint crowded the right edge, and the active row's
+   translate shift pushed the play button against the panel edge. */
+@media (max-width: 768px) and (hover: none) {
+  .sr-item { transform: none !important; gap: 0.7rem !important; }
+  .sr-enter-hint { display: none !important; }
+  .sr-item-poster { width: 46px; }
+  .sr-item-poster .sr-poster { aspect-ratio: 2 / 3; }
+  .sr-poster-img { height: 100% !important; }
+  .sr-item-actions { gap: 0.35rem !important; }
+}
+
 /* ---------- Detail pages ---------- */
 .det-sticky-header {
-  background: linear-gradient(180deg, rgba(5, 6, 11, 0.88), rgba(5, 6, 11, 0.4)) !important;
-  backdrop-filter: blur(20px) saturate(1.3) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(1.3) !important;
+  background: linear-gradient(180deg, rgba(5, 6, 11, 0.97), rgba(5, 6, 11, 0.72)) !important;
   border-bottom: 1px solid var(--pm-line) !important;
 }
 .det-sticky-back {
@@ -530,7 +604,7 @@ h1, h2, h3, h4, h5,
   border: 1px solid var(--pm-line-strong) !important;
   transition: all 0.2s ease !important;
 }
-.det-sticky-back:hover { background: rgba(255, 255, 255, 0.12) !important; transform: translateX(-2px); }
+.det-sticky-back:hover { background: var(--pm-nw255-12) !important; transform: translateX(-2px); }
 .det-page {
   background:
     radial-gradient(900px 500px at 50% 0%, rgba(232, 16, 46, 0.08), transparent 60%),
@@ -577,7 +651,7 @@ h1, h2, h3, h4, h5,
   backdrop-filter: blur(24px) !important;
 }
 .menu-option { border-radius: var(--pm-radius-sm) !important; }
-.menu-option:hover { background: rgba(255, 255, 255, 0.07) !important; }
+.menu-option:hover { background: var(--pm-nw255-07) !important; }
 .menu-option.selected { color: var(--pm-amber) !important; }
 [class*="quality"] button, [class*="speed"] button { border-radius: 99px !important; }
 
@@ -611,7 +685,7 @@ h1, h2, h3, h4, h5,
 /* ---------- Empty states & loaders ---------- */
 .vf-skeleton {
   border-radius: var(--pm-radius-lg) !important;
-  background: linear-gradient(100deg, rgba(255, 255, 255, 0.035) 20%, rgba(255, 255, 255, 0.075) 50%, rgba(255, 255, 255, 0.035) 80%) !important;
+  background: linear-gradient(100deg, var(--pm-nw255-035) 20%, var(--pm-nw255-075) 50%, var(--pm-nw255-035) 80%) !important;
   background-size: 220% 100% !important;
   animation: pm-shimmer 1.7s linear infinite !important;
 }
@@ -676,7 +750,7 @@ h1, h2, h3, h4, h5,
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(105deg, transparent 42%, rgba(255, 255, 255, 0.32) 50%, transparent 58%);
+  background: linear-gradient(105deg, transparent 42%, var(--pm-nw255-32) 50%, transparent 58%);
   transform: translateX(-130%);
   animation: pm-logo-sheen 7s ease-in-out 2s infinite;
   pointer-events: none;
@@ -750,7 +824,7 @@ h1, h2, h3, h4, h5,
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 -40px 60px -30px rgba(0, 0, 0, 0.7);
+  box-shadow: inset 0 0 0 1px var(--pm-nw255-14), inset 0 -40px 60px -30px rgba(0, 0, 0, 0.7);
   pointer-events: none;
 }
 
@@ -797,9 +871,9 @@ h1, h2, h3, h4, h5,
   background:
     radial-gradient(130% 160% at 88% 8%, color-mix(in srgb, var(--gt-a, #e8102e) 34%, transparent), transparent 62%),
     linear-gradient(160deg, #10121c 0%, #0a0c14 55%, #07080f 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border: 1px solid var(--pm-nw255-09) !important;
   border-radius: 18px !important;
-  box-shadow: 0 14px 34px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.07) !important;
+  box-shadow: 0 14px 34px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 var(--pm-nw255-07) !important;
   overflow: hidden;
   isolation: isolate;
   transition: transform 0.3s var(--pm-ease-out), box-shadow 0.3s ease, border-color 0.3s ease !important;
@@ -816,8 +890,8 @@ h1, h2, h3, h4, h5,
   font-size: clamp(30px, 3.2vw, 44px);
   letter-spacing: -0.045em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.038);
-  -webkit-text-stroke: 0.5px rgba(255, 255, 255, 0.05);
+  color: var(--pm-nw255-038);
+  -webkit-text-stroke: 0.5px var(--pm-nw255-05);
   pointer-events: none;
   transition: color 0.3s ease, transform 0.4s var(--pm-ease-out);
   white-space: nowrap;
@@ -831,7 +905,7 @@ h1, h2, h3, h4, h5,
   box-shadow:
     0 22px 44px -20px rgba(0, 0, 0, 0.9),
     0 0 46px -12px color-mix(in srgb, var(--gt-a, #e8102e) 60%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+    inset 0 1px 0 var(--pm-nw255-1) !important;
 }
 .universe-tile-card:hover::after {
   color: color-mix(in srgb, var(--gt-a, #e8102e) 22%, transparent);
@@ -845,11 +919,11 @@ h1, h2, h3, h4, h5,
   height: 44px;
   font-size: 24px !important;
   border-radius: 13px;
-  background: rgba(255, 255, 255, 0.07) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: var(--pm-nw255-07) !important;
+  border: 1px solid var(--pm-nw255-14) !important;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 var(--pm-nw255-12);
   transition: transform 0.3s var(--pm-ease-spring);
 }
 .universe-tile-card:hover .universe-tile-icon {
@@ -861,7 +935,7 @@ h1, h2, h3, h4, h5,
   font-weight: 700 !important;
   font-size: 1.08rem !important;
   letter-spacing: -0.02em;
-  color: #fff !important;
+  color: var(--pm-on-accent) !important;
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
 }
 /* subtle "explore" affordance */
@@ -872,6 +946,7 @@ h1, h2, h3, h4, h5,
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  color: var(--gt-a, #e8102e); /* engines without color-mix() */
   color: color-mix(in srgb, var(--gt-a, #e8102e) 70%, #fff 30%);
   opacity: 0;
   transform: translateX(-6px);
@@ -918,9 +993,9 @@ h1, h2, h3, h4, h5,
   background:
     radial-gradient(140% 170% at 88% 6%, color-mix(in srgb, var(--lt-a, #e8102e) 32%, transparent), transparent 62%),
     linear-gradient(160deg, #10121c 0%, #0a0c14 55%, #07080f 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border: 1px solid var(--pm-nw255-09) !important;
   border-radius: 18px !important;
-  box-shadow: 0 14px 34px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.07) !important;
+  box-shadow: 0 14px 34px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 var(--pm-nw255-07) !important;
   overflow: hidden;
   isolation: isolate;
   cursor: pointer;
@@ -937,8 +1012,8 @@ h1, h2, h3, h4, h5,
   font-weight: 800;
   font-size: clamp(48px, 4.6vw, 66px);
   letter-spacing: -0.05em;
-  color: rgba(255, 255, 255, 0.038);
-  -webkit-text-stroke: 0.5px rgba(255, 255, 255, 0.05);
+  color: var(--pm-nw255-038);
+  -webkit-text-stroke: 0.5px var(--pm-nw255-05);
   pointer-events: none;
   transition: color 0.3s ease, transform 0.4s var(--pm-ease-out);
   line-height: 1;
@@ -949,7 +1024,7 @@ h1, h2, h3, h4, h5,
   box-shadow:
     0 22px 44px -20px rgba(0, 0, 0, 0.9),
     0 0 46px -12px color-mix(in srgb, var(--lt-a, #e8102e) 60%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+    inset 0 1px 0 var(--pm-nw255-1) !important;
 }
 .lang-hub-card:hover::after {
   color: color-mix(in srgb, var(--lt-a, #e8102e) 22%, transparent);
@@ -969,11 +1044,11 @@ h1, h2, h3, h4, h5,
   height: 46px;
   font-size: 25px !important;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.07) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: var(--pm-nw255-07) !important;
+  border: 1px solid var(--pm-nw255-14) !important;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 var(--pm-nw255-12);
   transition: transform 0.3s var(--pm-ease-spring);
 }
 .lang-hub-card:hover .lang-hub-flag { transform: scale(1.08) rotate(-3deg); }
@@ -982,10 +1057,11 @@ h1, h2, h3, h4, h5,
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.16em;
+  color: var(--lt-a, #e8102e); /* engines without color-mix() */
   color: color-mix(in srgb, var(--lt-a, #e8102e) 78%, #fff 22%);
   padding: 5px 9px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--pm-nw255-05);
   border: 1px solid color-mix(in srgb, var(--lt-a, #e8102e) 30%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -1002,7 +1078,7 @@ h1, h2, h3, h4, h5,
   font-weight: 700 !important;
   font-size: 1.34rem !important;
   letter-spacing: -0.025em;
-  color: #fff !important;
+  color: var(--pm-on-accent) !important;
   line-height: 1.1;
   text-shadow: 0 2px 16px rgba(0, 0, 0, 0.7);
 }
@@ -1012,7 +1088,8 @@ h1, h2, h3, h4, h5,
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(244, 246, 251, 0.42);
+  /* 0.42 measured 3.8:1 on the tiles; this is a label people read. */
+  color: var(--pm-nw244-64);
 }
 
 @media (max-width: 768px) {
@@ -1053,7 +1130,9 @@ h1, h2, h3, h4, h5,
     min-height: 480px;
   }
   .home-hero__body { padding-bottom: 18px !important; }
-  .home-hero__title { font-size: clamp(1.9rem, 8.4vw, 2.6rem) !important; }
+  /* Phones keep the base sheet's 2px gap under the title (see the descender
+     padding on .home-hero__title). */
+  .home-hero__title { font-size: clamp(1.9rem, 8.4vw, 2.6rem) !important; margin-bottom: calc(2px - 0.1em) !important; }
   .home-shelf { margin: 1.35rem 0 0.15rem; }
   .home-shelf__head { margin-bottom: 2px; }
   .home-shelf__title { font-size: 1.12rem !important; }
@@ -1100,8 +1179,9 @@ h1, h2, h3, h4, h5,
   .home-shelf__count {
     font-size: 0.6rem !important;
     letter-spacing: 0.1em !important;
-    opacity: 0.75;
+    color: var(--pm-ink-dim) !important;
   }
+  /* (No opacity here: 0.64-alpha ink under "opacity: 0.75" is 48 % — 3.3:1.) */
   .home-shelf__actions { margin-left: auto; }
   .home-shelf__see-all {
     font-size: 0.66rem !important;
@@ -1132,7 +1212,7 @@ h1, h2, h3, h4, h5,
   /* Higher specificity than the global `[class*="meta"]` card rule, and
      enough leading that descenders ("Comedy") are not clipped. */
   .cat-card .cat-card-caption .cat-card-meta {
-    color: rgba(236, 240, 248, 0.58) !important;
+    color: var(--pm-nw236-58) !important;
     line-height: 1.5 !important;
     padding-bottom: 1px;
   }
@@ -1278,7 +1358,7 @@ h1, h2, h3, h4, h5,
     margin-top: 5px;
     font-size: 0.73rem !important;
     letter-spacing: 0.005em;
-    color: rgba(236, 240, 248, 0.6) !important;
+    color: var(--pm-nw236-6) !important;
   }
   html[data-theme="light"] .cat-genre-sub {
     color: var(--text-muted, #4b5568) !important;
@@ -1289,6 +1369,446 @@ h1, h2, h3, h4, h5,
 .app-update-card p {
   line-height: 1.62 !important;
   letter-spacing: 0.005em;
-  color: rgba(230, 234, 242, 0.82) !important;
+  color: var(--pm-nw230-82) !important;
 }
 .app-update-card h3 { letter-spacing: -0.01em; }
+
+
+/* ============================================================
+   TV browsers — the D-pad is the only cursor
+   Arrows move FOCUS (not scroll), so every interactive element
+   needs a visible ring, and focused items must scroll themselves
+   clear of the fixed header. Detected by tvMode.js (UA + first
+   arrow key from any remote).
+   ============================================================ */
+html.tv-mode :is(a, button, input, select, textarea, [tabindex], [role="button"],
+  .cat-card, .cine-card, .moviebox-card, .series-card, .continue-card,
+  .sr-item, .lang-hub-card, .home-shelf__see-all, .vf-nav-link) {
+  scroll-margin: 120px 24px;
+}
+html.tv-mode :is(a, button, [role="button"], [tabindex], .cat-card, .cine-card,
+  .moviebox-card, .series-card, .continue-card, .sr-item, .lang-hub-card,
+  .vf-nav-link, .cat-chip-btn, .cat-menu-item):focus {
+  outline: 3px solid var(--pm-amber) !important;
+  outline-offset: 3px !important;
+  border-radius: 10px !important;
+}
+html.tv-mode :focus-visible {
+  outline: 3px solid var(--pm-amber) !important;
+  outline-offset: 3px !important;
+}
+/* Smooth scrolling lags a remote's repeated presses */
+html.tv-mode * { scroll-behavior: auto !important; }
+/* Hover-only affordances never trigger on a TV — show the play button
+   whenever a card holds focus */
+html.tv-mode .cat-card:focus .cat-card-overlay,
+html.tv-mode .cine-card:focus .cat-card-overlay { opacity: 1 !important; pointer-events: auto !important; }
+/* Zoom the page slightly: TV panels are viewed from metres away */
+@media (min-width: 1200px) {
+  html.tv-mode body { font-size: 1.08rem; }
+}
+
+
+/* ============================================================
+   Category chip rail — replaces the dropdown filter hub.
+   Horizontally scrollable on every device, D-pad friendly on
+   TV (each chip is a focusable button, no menus to trap you).
+   ============================================================ */
+.cat-chip-rail {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 10px;
+  margin: 0 0 6px;
+}
+.cat-chip-rail::-webkit-scrollbar { display: none; }
+.cat-rail-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 99px;
+  border: 1px solid var(--pm-line);
+  background: var(--pm-glass-soft);
+  color: var(--pm-ink-dim);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.cat-rail-chip:hover {
+  color: var(--pm-ink-solid);
+  border-color: var(--pm-line-strong);
+  background: var(--pm-nw255-09);
+}
+.cat-rail-chip.is-active {
+  color: var(--pm-ink-solid);
+  border-color: rgba(232, 16, 46, 0.55);
+  background: var(--pm-accent-soft);
+  box-shadow: 0 4px 16px rgba(232, 16, 46, 0.25);
+}
+html.tv-mode .cat-rail-chip { height: 44px; font-size: 0.92rem; }
+
+/* Catalog tab header row: the "All …" button and the sort pill sit on the
+   right; in sections view the page title takes the left. (The row used to
+   hold only the button, which left a ~160px empty band under the header.) */
+.cat-all-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 0 2px 6px;
+  margin-top: -2px;
+}
+.cat-page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-right: auto;
+  min-width: 0;
+}
+.cat-page-eyebrow {
+  font-family: var(--pm-font-body);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--pm-amber);
+}
+.cat-page-title {
+  margin: 0;
+  font-family: var(--pm-font-display);
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--pm-ink-solid);
+}
+/* ---------- Player boot state ----------
+   Shown between pressing Play and the on-demand player bundle arriving.
+   Dark in both themes: it is the surface the video paints on. */
+.player-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  background: #04050a;
+  color: #f4f6fb;
+}
+.player-boot__bar {
+  width: min(220px, 50vw);
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.player-boot__bar span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--pm-accent, #e8102e);
+  animation: player-boot-slide 1.1s ease-in-out infinite;
+}
+.player-boot__text {
+  margin: 0;
+  font-family: var(--pm-font-body);
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: rgba(244, 246, 251, 0.8);
+}
+@keyframes player-boot-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-boot__bar span { animation-duration: 3s; }
+}
+
+/* ---------- Sort pill on category grids ---------- */
+.cat-sort-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.cat-sort-menu {
+  right: 0 !important;
+  left: auto !important;
+  top: calc(100% + 8px) !important;
+}
+.cat-sort-menu .cat-menu-item.is-selected {
+  color: var(--pm-amber, #f6c453) !important;
+  font-weight: 700;
+}
+
+/* ============================================================
+   Touch ergonomics (phones)
+   Every interactive control is at least 44px on its short side, and
+   inactive dock labels clear WCAG AA contrast (they measured 4.2:1).
+   ============================================================ */
+@media (max-width: 768px) {
+  .vf-nav-icon,
+  .vf-nav-search {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  .vf-brand { min-height: 44px !important; }
+  .cat-rail-chip { height: 44px !important; }
+  /* Audio-edition pills on the title page are ~24px tall from their base
+     rule (12px font + 4px padding + border); under the 44px touch minimum
+     (audit 2026-12-02: eight pills 24-27px on one title). min-height centers
+     the label; the row grows only on phones. */
+  .det-audio-pill { min-height: 44px !important; padding: 10px 14px !important; }
+  .home-hero__actions .vf-btn,
+  .home-hero__actions button { min-height: 44px !important; }
+  /* The hero's slide buttons are a 2 px bar inside the button. A 30 px tall
+     button is under the 44 px touch minimum; grown to 44 px the bar keeps its
+     place (the rail's own padding shrinks to compensate) and nothing visible
+     moves. */
+  .home-hero__rail { padding: 2px 16px 4px; }
+  .home-hero__rail-item { min-height: 44px !important; }
+  .home-shelf__see-all { min-height: 44px !important; }
+  .cat-empty-action { min-height: 44px !important; }
+  /* Title page: Back measured 34 px tall, Play and Add to List 40 px. */
+  .det-sticky-back,
+  .det-sticky-close,
+  .det-play-primary-btn,
+  .det-watchlist-ghost-btn { min-height: 44px !important; }
+  .det-sticky-close { min-width: 44px !important; }
+  /* Touch: a scaled-down button is a smaller target. The play button's
+     scale(0.85) — 46 → 39 px, 44 → 37 px here — is a pointer-device
+     affordance that grows on hover; a finger has no hover. */
+  .cat-card-play,
+  .cine-card-play { transform: none !important; }
+  .all-movies-empty .hero-btn-primary { min-height: 44px !important; }
+  .cat-card-play,
+  .cine-card-play {
+    width: 44px !important;
+    height: 44px !important;
+  }
+  .vf-dock-item:not(.is-active) .vf-dock-label {
+    color: var(--pm-nw244-74);
+  }
+  /* Five dock items: labels stay on one line */
+  .vf-dock-label { font-size: 0.62rem; letter-spacing: 0.02em; white-space: nowrap; }
+}
+
+/* ============================================================
+   LIGHT THEME
+   The skin used to hard-code a dark canvas, so switching to light turned
+   the page white while every piece of text stayed white. The token set
+   below is a real light counterpart: ink, hairlines and glass flip, the
+   surfaces painted with literals get light values, and the dark islands
+   declared at the top of this file keep their cinematic look.
+   ============================================================ */
+html[data-theme="light"] {
+  --pm-bg-0: #f5f6fa;
+  --pm-bg-1: #ffffff;
+  --pm-bg-2: #eceef5;
+  --pm-ink: #0d1220;
+  --pm-ink-dim: rgba(13, 18, 32, 0.68);
+  --pm-ink-faint: rgba(13, 18, 32, 0.64);
+  --pm-ink-solid: #0d1220;
+  --pm-accent-soft: rgba(232, 16, 46, 0.09);
+  /* Amber and gold are used for small text; on white they need more depth
+     to stay above WCAG AA. */
+  --pm-amber: #c2410c;
+  --pm-gold: #a16207;
+  --pm-line: rgba(13, 18, 32, 0.10);
+  --pm-line-strong: rgba(13, 18, 32, 0.18);
+  --pm-glass: rgba(255, 255, 255, 0.82);
+  --pm-glass-soft: rgba(13, 18, 32, 0.045);
+  --pm-shadow-lift: 0 24px 48px -24px rgba(20, 25, 40, 0.22), 0 2px 8px rgba(20, 25, 40, 0.06);
+  --pm-shadow-glow: 0 10px 34px -10px rgba(232, 16, 46, 0.28);
+  --pm-nw255-035: rgba(13, 18, 32, 0.035);
+  --pm-nw255-038: rgba(13, 18, 32, 0.038);
+  --pm-nw255-045: rgba(13, 18, 32, 0.045);
+  --pm-nw255-05: rgba(13, 18, 32, 0.05);
+  --pm-nw255-06: rgba(13, 18, 32, 0.06);
+  --pm-nw255-07: rgba(13, 18, 32, 0.07);
+  --pm-nw255-075: rgba(13, 18, 32, 0.075);
+  --pm-nw255-08: rgba(13, 18, 32, 0.08);
+  --pm-nw255-09: rgba(13, 18, 32, 0.09);
+  --pm-nw255-1: rgba(13, 18, 32, 0.1);
+  --pm-nw255-12: rgba(13, 18, 32, 0.12);
+  --pm-nw255-14: rgba(13, 18, 32, 0.14);
+  --pm-nw255-16: rgba(13, 18, 32, 0.16);
+  --pm-nw255-18: rgba(13, 18, 32, 0.18);
+  --pm-nw255-2: rgba(13, 18, 32, 0.2);
+  --pm-nw255-22: rgba(13, 18, 32, 0.22);
+  --pm-nw255-25: rgba(13, 18, 32, 0.25);
+  --pm-nw255-32: rgba(13, 18, 32, 0.32);
+  --pm-nw244-4: rgba(13, 18, 32, 0.42);
+  --pm-nw244-42: rgba(13, 18, 32, 0.44);
+  --pm-nw236-58: rgba(13, 18, 32, 0.6);
+  --pm-nw236-6: rgba(13, 18, 32, 0.62);
+  --pm-nw244-64: rgba(13, 18, 32, 0.66);
+  --pm-nw244-74: rgba(13, 18, 32, 0.76);
+  --pm-nw230-82: rgba(13, 18, 32, 0.84);
+}
+
+/* ---------- Surfaces painted with literals ---------- */
+html[data-theme="light"] body {
+  background:
+    radial-gradient(1200px 700px at 85% -10%, rgba(232, 16, 46, 0.06), transparent 60%),
+    radial-gradient(1000px 600px at -10% 8%, rgba(70, 90, 170, 0.07), transparent 55%),
+    linear-gradient(180deg, #ffffff 0%, #f5f6fa 45%, #eef0f6 100%) !important;
+}
+html[data-theme="light"] .vf-nav-inner {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.86)) !important;
+}
+html[data-theme="light"] :is(.cine-card, .moviebox-card, .series-card, .cat-card, .continue-card, .movie-list-item) {
+  background: linear-gradient(180deg, #ffffff, #f3f4f9) !important;
+  box-shadow: 0 2px 10px rgba(20, 25, 40, 0.08), 0 0 0 1px var(--pm-line) !important;
+}
+html[data-theme="light"] .cat-menu {
+  background: #ffffff !important;
+  box-shadow: 0 30px 80px -24px rgba(20, 25, 40, 0.35), 0 0 0 1px var(--pm-line) !important;
+}
+html[data-theme="light"] .sr-backdrop { background: rgba(20, 24, 36, 0.32) !important; }
+html[data-theme="light"] .sr-panel { background: #ffffff !important; }
+html[data-theme="light"] .det-sticky-header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.80)) !important;
+}
+html[data-theme="light"] .home-shelf__arrow { background: rgba(255, 255, 255, 0.9) !important; }
+html[data-theme="light"] :is(.vf-dock, [class*="bottom-nav"], [class*="dock"]) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.98)) !important;
+}
+/* The light dock is white, but the active item kept the base rule's white
+   icon and label — white on white (1.1:1): the current tab was invisible.
+   Active is brand red (5.9:1 on white); the other labels already use the
+   light ink. The fade above the dock was still the dark canvas gradient. */
+html[data-theme="light"] .vf-dock-item.is-active,
+html[data-theme="light"] .vf-dock-item.is-active .vf-dock-icon,
+html[data-theme="light"] .vf-dock-item.is-active .vf-dock-label { color: #c4103c !important; }
+html[data-theme="light"] .vf-dock-item.is-active .vf-dock-icon { filter: drop-shadow(0 2px 10px rgba(201, 16, 60, 0.32)); }
+html[data-theme="light"] .vf-dock::before { background: linear-gradient(to top, rgba(255, 255, 255, 0.94), transparent); }
+html[data-theme="light"] :is([class*="toast"], .floating-menu) {
+  background: rgba(255, 255, 255, 0.97) !important;
+  color: var(--pm-ink) !important;
+}
+/* The update sheet is styled inline (dark card, white text); flip its text
+   to ink so it belongs to the light theme as well. */
+html[data-theme="light"] .app-update-card { background: linear-gradient(160deg, #ffffff, #f3f4f9) !important; }
+html[data-theme="light"] .app-update-card :is(p, span) { color: rgba(13, 18, 32, 0.78) !important; }
+
+/* ---------- The home hero stays cinematic ----------
+   It is a dark island (see the token block at the top of this file), so its
+   text stays light and its bottom scrim keeps the dark gradient of the base
+   rule all the way to the rounded edge. An earlier override faded the scrim
+   to the page colour, which put the meta line, the synopsis and the ghost
+   button on mid-grey (2.6–3.6:1).
+   The island's own canvas, though, keyed off the page tokens (--bg-deep,
+   --bg-elevated) for its base, its media layer, its loading skeleton and the
+   phone scrim — all of which the light theme turns into the page colour. So
+   until the artwork arrived (seconds on a cold start; for good on a dead
+   link) light text sat on a washed grey gradient: "Spotlight" 2.3:1, the meta
+   line 3.5:1, the synopsis 4.1:1. The canvas tokens are pinned to the dark
+   values inside the hero. */
+html[data-theme="light"] .home-hero {
+  --bg-deep: #06070c;
+  --bg-base: #0a0c14;
+  --bg-surface: #10131d;
+  --bg-card: #151927;
+  --bg-elevated: #1c2131;
+  background-color: #06070c;
+}
+
+/* ---------- Legacy details that assumed a light header or a dark canvas ---------- */
+/* The brand emblem is painted white by design ("white on black everywhere"),
+   so on the light theme's white header it collapsed into a blank square. */
+html[data-theme="light"] .vf-brand .mf-logo-svg path { fill: #0d1220; }
+html[data-theme="light"] .vf-nav-search-kbd {
+  color: #4b5468 !important;
+  background: rgba(13, 18, 32, 0.06) !important;
+  border-color: rgba(13, 18, 32, 0.16) !important;
+}
+/* Red label text: the light-theme --primary (#e11d48) is 4.3:1 on the page
+   tint; this shade clears AA and keeps the hue. */
+html[data-theme="light"] :is(.det-section-eyebrow, .vf-section-eyebrow, .cat-page-eyebrow) { color: #c4103c !important; }
+/* Shelf cards are one rounded glass surface holding the poster and its
+   caption. On phones the caption sat flush in the bottom-left corner, so with
+   a two-line title the year line ran through the rounded corner — invisible
+   on the dark canvas, obvious once the light theme gave the card an edge. */
+html[data-theme="light"] .cine-card-caption { padding: 2px 8px 8px !important; }
+/* The title page's cinema stage is a dark island as well; a legacy light rule
+   turned its meta line to slate on dark art (2.6:1). Keep it light. */
+html[data-theme="light"] :is(.det-meta-strip, .det-meta-genres) { color: #cbd5e1 !important; }
+/* Rail-end controls (See all, shelf counts) float over the first/last card's
+   artwork with a ~4% glass tint behind them. Dark ink over a dark poster
+   measured 4.2–4.5:1 on real pixels; in the light theme they need their own
+   light surface so the page colour, not the artwork, is their background. */
+html[data-theme="light"] .home-shelf__see-all {
+  background: rgba(255, 255, 255, 0.93) !important;
+  color: rgba(13, 18, 32, 0.8) !important;
+  border-color: rgba(13, 18, 32, 0.3) !important;
+}
+html[data-theme="light"] .home-shelf__see-all:hover {
+  background: #ffffff !important;
+  color: rgba(13, 18, 32, 0.92) !important;
+}
+html[data-theme="light"] .home-shelf__count {
+  background: rgba(255, 255, 255, 0.93) !important;
+  color: rgba(13, 18, 32, 0.74) !important;
+  padding: 2px 8px !important;
+  border-radius: 99px !important;
+}
+/* Card meta line: solid ink instead of the translucent light-grey the dark
+   canvas used — the light card body is white and the caption must never
+   depend on what is painted behind it. #364152 (not #465062): on the TV
+   layout part of the caption overlaps the poster edge and the sampled
+   background dips darker — 4:1 there, 5:1+ now (audit 2026-12-02). */
+html[data-theme="light"] .cat-card .cat-card-caption .cat-card-meta { color: #364152 !important; }
+
+/* ---------- Recommendation meta on the title page ---------- */
+.det-rec-meta { color: #7c8aa3 !important; }            /* was #64748b: 4.3:1 on the canvas */
+html[data-theme="light"] .det-rec-meta { color: #5b6b82 !important; }
+/* "Starring:" line on series pages (was literal white / slate inline). */
+.det-starring-label { color: var(--pm-ink) !important; }
+.det-starring-names { color: var(--pm-ink-dim) !important; }
+
+/* ---------- Top-10 numerals ----------
+   Gradient-clipped text only where the engine supports it; elsewhere a solid
+   colour (without background-clip the gradient would paint as a box behind
+   the digits). In the light theme the white-to-slate gradient disappeared
+   into the page (1.1:1), so the island rule does not apply: invert it. */
+.top10-num-badge {
+  background: none !important;
+  background-clip: border-box !important;
+  -webkit-background-clip: border-box !important;
+  -webkit-text-fill-color: currentColor !important;
+  color: #e2e8f0 !important;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.55)) !important;
+}
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .top10-num-badge {
+    background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 40%, #8a97ad 100%) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+  }
+  html[data-theme="light"] .top10-num-badge {
+    /* Longhand on purpose: this rule outranks the one above, and the
+       `background` shorthand would reset background-clip to border-box — the
+       gradient then paints as a dark box beside each poster and the digit,
+       whose fill is transparent, disappears. */
+    background-image: linear-gradient(180deg, #0d1220 0%, #334155 55%, #64748b 100%) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    /* The numeral hangs in the gutter beside the poster and crosses its edge:
+       dark for the light page, with a white halo so the part over dark art
+       still separates from it. */
+    filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.95)) drop-shadow(0 0 5px rgba(255, 255, 255, 0.9)) drop-shadow(0 4px 10px rgba(20, 25, 40, 0.18)) !important;
+  }
+}

@@ -25,6 +25,10 @@ let started = false;
 let sessionId = 'anon';
 let timer = null;
 const seen = new Map(); // signature -> last report ms (in-memory dedupe)
+// ERR-5 retry storm: stale/dead MovieBox ids used to emit one player_error
+// per video reload, forever. Cap the whole player_error class at ONE event
+// per mediaId per page session (in-memory set = page-session scope).
+const playerErrorMediaIds = new Set();
 
 function nowStamp() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -168,6 +172,16 @@ export function reportApiError(route, status, method) {
 }
 
 export function reportPlayerError(detail) {
+  try {
+    const mediaId = detail && detail.mediaId;
+    if (mediaId) {
+      const key = String(mediaId);
+      if (playerErrorMediaIds.has(key)) return; // ERR-5: max 1 per mediaId per page session
+      playerErrorMediaIds.add(key);
+    }
+  } catch (e) {
+    /* never break the app for telemetry */
+  }
   reportFailure({
     cls: 'player_error',
     kind: (detail && detail.kind) || 'video_error',

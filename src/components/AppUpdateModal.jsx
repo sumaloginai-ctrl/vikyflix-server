@@ -79,6 +79,11 @@ export default function AppUpdateModal({
             clearInterval(pollRef.current); pollRef.current = null;
             setIsUpdating(false);
             setDownloadSuccess(true);
+            // Remember which version we handed to the installer. If the
+            // version read is unreadable on the next boot (bridge lag right
+            // after a package replace), the update check uses this to know
+            // the app is current instead of nagging again.
+            try { localStorage.setItem('vf_installed_version_code', String(updateInfo.versionCode || '')); } catch (e) {}
             setUpdateMessage('Update downloaded. Confirm the installation in the Android installer that just opened.');
           } else if (st.startsWith('error:')) {
             clearInterval(pollRef.current); pollRef.current = null;

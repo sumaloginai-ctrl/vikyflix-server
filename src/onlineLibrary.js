@@ -57,8 +57,29 @@ export function detectOnlineLanguage(movie) {
   const word = (title.match(LANG_WORD_RE) || [null])[0];
   if (word) return normLang(word);
 
-  return 'English';
+  // No evidence at all. Claiming 'English' by default was the single
+  // biggest category defect: 23k rows — Korean films, Thai films, Indian
+  // regional films without annotations — all sat in the English hub.
+  // Returning null means "unknown": the title simply claims no language
+  // category until the enrichment stamp or its own evidence says otherwise.
+  return null;
 }
+
+// Film country → the language the film was MADE in. MovieBox dub rows
+// inherit the film's own country, so this repairs "A Dog's Perfect
+// Christmas [Tamil]" (country Canada) into English without a detail fetch.
+const COUNTRY_LANGUAGE = {
+  'United Kingdom': 'English', 'United States': 'English', 'USA': 'English',
+  'United States of America': 'English', 'Canada': 'English', 'Australia': 'English',
+  'New Zealand': 'English', 'Ireland': 'English',
+  'South Korea': 'Korean', 'Korea': 'Korean', 'Japan': 'Japanese',
+  'France': 'French', 'Spain': 'Spanish', 'Mexico': 'Spanish',
+  'Russia': 'Russian', 'China': 'Chinese', 'Hong Kong': 'Chinese',
+  'Taiwan': 'Chinese', 'Germany': 'German', 'Turkey': 'Turkish',
+  'Thailand': 'Thai', 'Brazil': 'Portuguese', 'Portugal': 'Portuguese',
+  'Italy': 'Italian', 'Indonesia': 'Indonesian', 'Vietnam': 'Vietnamese',
+  'Nepal': 'Nepali', 'Sri Lanka': 'Sinhala'
+};
 
 const INDUSTRY_BY_LANGUAGE = {  English: 'Hollywood',
   Hindi: 'Bollywood',
@@ -83,7 +104,8 @@ const INDUSTRY_BY_LANGUAGE = {  English: 'Hollywood',
 export function detectOnlineIndustry(movie) {
   const genreText = ((movie && movie.genres) || []).join(' ');
   if (/nollywood/i.test(genreText)) return 'Nollywood';
-  return INDUSTRY_BY_LANGUAGE[detectOnlineLanguage(movie)] || 'International';
+  const detected = detectOnlineLanguage(movie);
+  return (detected && INDUSTRY_BY_LANGUAGE[detected]) || 'International';
 }
 
 // MovieBox/local genre tokens → all matching catalog genre ids. A single raw
@@ -153,35 +175,54 @@ function __foreignTitle(title) {
   return ngWeak.size >= 2;
 }
 
+// Every keyword the two content-policy scanners (this file's isExcludedOnline
+// and App.jsx's _isExcludedItemImpl) look for in a title, synopsis or
+// language list. One pass over the text replaces eight separate regex scans
+// per title — on 65k titles that was a third of the boot pipeline. The
+// separators cannot occur in the text, so word boundaries are unchanged, and
+// the verdicts are identical: qa/content-filter-parity.mjs checks every title
+// of the live catalog against the original rule-by-rule implementation.
+const POLICY_KEYWORDS = /\b(bengali|bangla|urdu|nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood|african movie|indonesia|indonesian|bahasa|sinetron|philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye|calapan|punjabi|pollywood|marathi)\b/gi;
+export function scanPolicyKeywords(title, desc, third) {
+  const found = new Set();
+  // A global match returns every keyword the text contains; lowercase keys
+  // match what the callers test for (the original regexes were /i).
+  for (const word of `${title}\u0001${desc}\u0001${third || ''}`.match(POLICY_KEYWORDS) || []) found.add(word.toLowerCase());
+  return found;
+}
+
 export function isExcludedOnline(m) {
   if (!m) return false;
   const title = String(m.title || '');
   const desc = String(m.description || m.summary || '');
   const country = String(m.countryName || '');
   const genres = (m.genres || []).map(g => (typeof g === 'string' ? g : g.name || '')).join(' ');
+  const hit = scanPolicyKeywords(title, desc, genres);
+  const any = (...words) => words.some(w => hit.has(w));
+  // For rules that read only the title and synopsis: a keyword that turned up
+  // solely in the genre list is re-checked against those two fields, so the
+  // verdict is exactly the original rule's.
+  const inText = (re, ...words) => any(...words) && (re.test(title) || re.test(desc));
   // Bengali / Bangla
-  if (/\b(bengali|bangla)\b/i.test(title) || /\b(bengali|bangla)\b/i.test(desc) || /\b(bengali|bangla)\b/i.test(genres)) return true;
+  if (any('bengali', 'bangla')) return true;
   if (/[\u0980-\u09FF]/.test(title) || /[\u0980-\u09FF]/.test(desc)) return true;
   if (/bangladesh/i.test(country)) return true;
   // Urdu / Pakistani
-  if (/\burdu\b/i.test(title) || /\burdu\b/i.test(desc) || /\burdu\b/i.test(genres)) return true;
+  if (any('urdu')) return true;
   if (/pakistan/i.test(country) && !/india/i.test(title)) return true;
   // Nigerian / Nollywood / African Web Uploads
   if (/nigeria|ghana|ivory coast|côte d'ivoire|congo|cameroon|south africa|kenya|tanzania|uganda|zambia|zimbabwe|senegal|ethiopia|mozambique|botswana|namibia|rwanda|somalia/i.test(country)) return true;
-  if (/\b(nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood)\b/i.test(title) ||
-      /\b(nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood)\b/i.test(desc) ||
-      /\b(nollywood|yoruba|igbo|hausa|naija|nigerian|ghallywood)\b/i.test(genres)) return true;
+  if (any('nollywood', 'yoruba', 'igbo', 'hausa', 'naija', 'nigerian', 'ghallywood')) return true;
   // Indonesian
-  if (/indonesia/i.test(country) || /\b(indonesia|indonesian|bahasa|sinetron)\b/i.test(title) || /\b(indonesia|indonesian|bahasa|sinetron)\b/i.test(desc)) return true;
+  if (/indonesia/i.test(country) || inText(/\b(indonesia|indonesian|bahasa|sinetron)\b/i, 'indonesia', 'indonesian', 'bahasa', 'sinetron')) return true;
   // Philippines / Filipino / Tagalog
-  if (/philippines|filipino|tagalog/i.test(country) || /\b(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye)\b/i.test(title) || /\b(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye)\b/i.test(desc)) return true;
+  if (/philippines|filipino|tagalog/i.test(country) || inText(/\b(philippines|filipino|tagalog|pinoy|vivaone|vivamax|teleserye)\b/i, 'philippines', 'filipino', 'tagalog', 'pinoy', 'vivaone', 'vivamax', 'teleserye')) return true;
   if (__foreignTitle(title)) return true;
   // Punjabi / Pollywood
-  if (/\b(punjabi|pollywood)\b/i.test(title) || /\b(punjabi|pollywood)\b/i.test(desc) || /\b(punjabi|pollywood)\b/i.test(genres)) return true;
+  if (any('punjabi', 'pollywood')) return true;
   if (/[\u0A00-\u0A7F]/.test(title) || /[\u0A00-\u0A7F]/.test(desc)) return true;
   // Marathi
-  if (/\bmarathi\b/i.test(title) || /\bmarathi\b/i.test(desc) || /\bmarathi\b/i.test(genres)) return true;
-  return false;
+  return any('marathi');
 }
 
 export const isBengaliOnline = isExcludedOnline;
@@ -195,15 +236,24 @@ export function decorateOnlineMovie(m) {
   if (isExcludedOnline(m)) return null;
   const rawGenres = Array.isArray(m.genres) ? m.genres : (m.genres ? [m.genres] : []);
   const mappedGenres = mapCatalogGenres(rawGenres);
-  // The card's language = the audio it will actually play — the primary
-  // edition's language from the server's dub merge ("corner"-verified),
-  // falling back to title-based detection when no editions were merged.
+  // The card's language = the film's ORIGINAL language — never a dub.
+  // MovieBox serves one row per audio edition ("Drones [Tamil][CAM]"), so
+  // classifying by the edition's audio filed English films under "Tamil"
+  // and Telugu films under whatever dub sorted first. Priority: the
+  // authoritative stamp the server records from the dubs array, then the
+  // film's own country (dub rows inherit the film's country), then title
+  // detection. Dub languages stay available as audio on the title.
   const isForeignOrigin = Boolean(m.countryName && m.countryName !== "India" && m.countryName !== "Pakistan");
-  const primaryVoice = m.audioVersions?.[0]?.language;
-  const language =
-    primaryVoice && primaryVoice !== 'Original'
-      ? primaryVoice
-      : detectOnlineLanguage(m);
+  const stamped = (typeof m.originalLanguage === 'string' &&
+    !/^(original|dual(\s+audio)?)$/i.test(m.originalLanguage))
+    ? m.originalLanguage
+    : null;
+  const countryLang = COUNTRY_LANGUAGE[String(m.countryName || '').trim()] || null;
+  // language may legitimately be null ("unknown") — such a title claims NO
+  // language category rather than a wrong one. It stays reachable through
+  // search, genres and home shelves, and the enrichment stamp promotes it
+  // into its true category the moment the source reveals the original.
+  const language = stamped || countryLang || detectOnlineLanguage(m);
   const industry = isForeignOrigin ? "Hollywood" : detectOnlineIndustry(m);
   const releaseTs = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
   const y = parseInt(m.year, 10);
@@ -211,11 +261,18 @@ export function decorateOnlineMovie(m) {
   const calculatedAddedAt = (!isNaN(releaseTs) && releaseTs > 0)
     ? releaseTs
     : ((typeof m.addedAt === 'number' && m.addedAt > 0) ? m.addedAt : fallbackTs);
+  // The fallback synopsis is built from the raw row title, so quality and
+  // language tags leak into it: "Watch The Unknown[CAM] online…". Strip the
+  // tag vocabulary from display copy (the title cleaner already does this).
+  const cleanDesc = (t) => String(t || '').replace(/\s*\[(?:CAM|HDTS|HD|HINDI|TAMIL|TELUGU|MALAYALAM|KANNADA|ENGLISH|DUBBED|ORIGINAL|ORG)\]/gi, '').trim();
+  const displayDescription = cleanDesc(m.description);
+
   return {
     ...m,
     addedAt: calculatedAddedAt,
     title: cleanCatalogTitle(m.title) || m.title,
     seriesTitle: m.seriesTitle ? cleanCatalogTitle(m.seriesTitle) : m.seriesTitle,
+    description: displayDescription,
     poster: m.posterUrl || m.poster,
     backdrop: m.backdropUrl || m.posterUrl || m.backdrop,
     metadata: {
@@ -223,12 +280,40 @@ export function decorateOnlineMovie(m) {
       backdrop: m.backdropUrl || m.posterUrl || m.backdrop,
       rating: m.rating,
       year: m.year,
-      summary: m.description,
+      summary: displayDescription,
       genres: rawGenres
     },
     // Web catalog labels first (drive the genre filters), raw tags kept too
     _genres: mappedGenres,
-    _languages: [language],
+    // Amazon-style multi-collection membership: an Indian film belongs to
+    // EVERY language it is made/spoken in. The original-language stamp leads,
+    // and audio editions add memberships — an Indian film with a Tamil dub
+    // is discoverable in the Tamil collection (its unstamped original was
+    // previously invisible there: the Tamil hub showed only ~338 titles).
+    // Foreign films never gain Indian-language memberships from dubs.
+    // _languages = the film's ORIGINAL language(s) — the region-exclusion
+    // scanner reads this, so it must never contain dub languages.
+    // _allLanguages = original + Indian-language audio editions, used ONLY
+    // for collection membership (Amazon-style: an Indian film with a Tamil
+    // edition is discoverable in the Tamil collection). Foreign films never
+    // gain Indian-language memberships from dubs.
+    _languages: language ? [language] : [],
+    _allLanguages: (() => {
+      const INDIAN = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Punjabi', 'Gujarati', 'Marathi', 'Bengali'];
+      // A KNOWN primary language is exclusive — a Hindi film with a Tamil
+      // dub stays only in the Hindi collection (its dub is an audio option,
+      // not its cinema). Dub memberships rescue only films whose original
+      // language is UNKNOWN.
+      if (language) return [language];
+      const langs = [];
+      if (String(m.countryName || '').trim() === 'India' && Array.isArray(m.audioVersions)) {
+        for (const v of m.audioVersions) {
+          const l = v && v.language;
+          if (l && INDIAN.includes(l) && !langs.includes(l)) langs.push(l);
+        }
+      }
+      return langs;
+    })(),
     _industry: industry,
     _online: true
   };
@@ -270,4 +355,41 @@ export function isItemNew(item) {
   if (!ts) return false;
   const ageMs = Date.now() - ts;
   return ageMs >= -86400000 * 2 && ageMs <= ONE_WEEK_MS;
+}
+
+
+export function isNewReleaseItem(item, windowDays = 30) {
+  if (!item) return false;
+  // "New Releases" = films that hit cinema/release recently. Strictly the
+  // movie's own release date within 30 days — nothing about when we first
+  // saw the row. (When a title entered OUR catalog is "Recently Added".)
+  const relTs = item.releaseDate ? new Date(item.releaseDate).getTime() : 0;
+  if (isNaN(relTs) || relTs <= 0) return false;
+  // Future-dated junk (the source stamps rows "2027") must never qualify —
+  // in a newest-first sort it would pin the top slot forever.
+  if (relTs > Date.now() + 2 * 86400000) return false;
+  return Date.now() - relTs <= windowDays * 86400000;
+}
+
+// "Holiday" collection — Christmas & festive titles, Amazon-collections
+// style. Title and genre tags decide; the description only counts for the
+// strong keywords so unrelated films don't leak in via filler text.
+export function isHolidayItem(item) {
+  if (!item) return false;
+  const HOLIDAY_RE = /\b(christmas|xmas|santa|jingle|noel|holiday)\b/i;
+  const STRONG_RE = /\b(christmas|xmas|santa)\b/i;
+  const genres = Array.isArray(item.genres) ? item.genres.join(' ') : '';
+  if (HOLIDAY_RE.test(item.title || '')) return true;
+  if (HOLIDAY_RE.test(genres)) return true;
+  return STRONG_RE.test(item.description || '');
+}
+
+export function isRecentlyAddedItem(item, windowDays = 1) {
+  if (!item) return false;
+  // "Recently Added" = titles that entered OUR catalog in the last day.
+  // The arrival stamp is refreshed for rows inside the source's publish log,
+  // so this is the app's own intake feed.
+  const discTs = typeof item.discoveredAt === 'number' ? item.discoveredAt : 0;
+  if (!discTs) return false;
+  return Date.now() - discTs <= windowDays * 86400000;
 }

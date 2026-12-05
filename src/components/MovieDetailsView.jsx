@@ -115,13 +115,21 @@ export default function MovieDetailsView({
   const saved = Boolean(isWatchlist);
 
   const handlePlaySelected = () => {
-    // If an alternative audio edition was chosen from MovieBox
+    // Which audio edition did the user tap? Compare against the row's OWN
+    // subject id. This used to test `subjectId !== movie.id` — a raw id
+    // against "mb_<id>" — which is always true, so every Play rewrote the
+    // movie's id to the first edition's id. For titles whose edition list
+    // doesn't start with themselves the player then asked for a stream by a
+    // non-catalog id and sat at 0:00 ("isn't available").
+    const rowSubjectId = String(movie.subjectId || String(movie.id || '').replace(/^mb_/, ''));
     const chosenVersion = audioVersions[selectedAudioVersion];
-    if (chosenVersion && chosenVersion.subjectId && chosenVersion.subjectId !== movie.id) {
+    const chosenId = chosenVersion ? String(chosenVersion.subjectId || '') : '';
+    if (chosenId && chosenId !== rowSubjectId && chosenId !== String(movie.id || '')) {
+      // The movie keeps its catalog id; the player requests the edition via
+      // its audio selector (which resolves to ?audio=<edition id>).
       onPlay({
         ...movie,
-        id: `mb_${chosenVersion.subjectId}`,
-        subjectId: chosenVersion.subjectId,
+        preferredAudioSubjectId: chosenId,
         audioLanguage: chosenVersion.language
       });
     } else {

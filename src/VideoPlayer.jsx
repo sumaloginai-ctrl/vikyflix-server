@@ -40,6 +40,7 @@ import {
 
 import { API_BASE } from './config';
 import { reportPlayerError } from './telemetry.js';
+import { removeFromWatchHistory } from './watchHistory.js';
 import { reportPlay, reportPlayEnd, reportPlayProgress } from './activity.js';
 import { cleanCatalogTitle as cleanPlayTitle } from './onlineLibrary';
 import './styles/player.css';
@@ -71,6 +72,16 @@ const ONLINE_QUALITY_OPTIONS = [
   { id: '480', label: '480p (SD)', tag: '480p' },
   { id: '360', label: '360p', tag: '360p' }
 ];
+
+// ---------------------------------------------------------------------------
+// ERR-5 dead-id guard (docs/error-register.md): clients kept probing stale
+// MovieBox ids forever. Page-session scoped ledgers (module level, reset on
+// full page reload):
+//  - retriedOnceIds:  ids that already consumed their single resolve retry
+//  - unresolvableIds: ids that failed resolve twice — never probed again
+// ---------------------------------------------------------------------------
+const retriedOnceIds = new Set();
+const unresolvableIds = new Set();
 
 export default function VideoPlayer({ movie, onClose }) {
   const videoRef = useRef(null);
@@ -124,7 +135,16 @@ export default function VideoPlayer({ movie, onClose }) {
 
   // Track state
   const [movieDetails, setMovieDetails] = useState(movie);
-  const [selectedAudioIndex, setSelectedAudioIndex] = useState(null);
+  const [selectedAudioIndex, setSelectedAudioIndex] = useState(() => {
+    // The detail page can hand over a chosen audio edition by subject id.
+    // Resolve it to an index here so the stream request carries
+    // ?audio=<edition> against the title's own catalog id — the edition is
+    // never used as the title id itself.
+    const pref = movie ? movie.preferredAudioSubjectId : null;
+    if (!pref || !movie || !Array.isArray(movie.audioVersions)) return null;
+    const idx = movie.audioVersions.findIndex(v => v && String(v.subjectId) === String(pref));
+    return idx >= 0 ? idx : null;
+  });
   const [activeSubtitle, setActiveSubtitle] = useState({ type: 'none', label: 'Off' });
   const [customSubtitles, setCustomSubtitles] = useState([]);
 
@@ -223,6 +243,28 @@ export default function VideoPlayer({ movie, onClose }) {
   // The media that is actually playing. It only differs from the `movie` prop
   // while the user steps through a local series' episodes.
   const media = mediaOverride || movie;
+  const mediaId = media && media.id;
+
+  // ERR-5: friendly full-screen fallback when a title's stream cannot be
+  // resolved at all (404 / "no playable stream" / "checked recently").
+  const [titleUnavailable, setTitleUnavailable] = useState(false);
+  const titleUnavailableRef = useRef(false);
+  const [resolveGateTick, setResolveGateTick] = useState(0);
+  const resolveGateOpenRef = useRef(!isOnlineTitle); // gate: may <video> load yet?
+  // Did the current streamUrl ever deliver data? A MEDIA_ERR_SRC_NOT_SUPPORTED
+  // (code 4) that fires BEFORE any data means the resolve-backed source was
+  // rejected right after load — the signature of a dead id.
+  const everHadDataRef = useRef(false);
+  const probeVerdictRef = useRef(null);
+  // Bounded auto-recovery: the old onError path re-pointed the source every
+  // 4s forever (the retry storm). Keep transient recovery, cap the loops.
+  const autoRecoverCountRef = useRef(0);
+
+  // Mirror the fallback flag into a ref so event handlers (onError, timers)
+  // always read the current value without re-binding.
+  useEffect(() => {
+    titleUnavailableRef.current = titleUnavailable;
+  }, [titleUnavailable]);
 
   // Which episode of a series is on screen (online shows override it with
   // the ?se=&ep= pair, local series carry it on the episode itself).
@@ -872,6 +914,7 @@ export default function VideoPlayer({ movie, onClose }) {
   useEffect(() => {
     setStreamError(null);
     const t = setTimeout(() => {
+      if (titleUnavailableRef.current) return; // ERR-5 fallback owns the screen
       const v = videoRef.current;
       if (!v || v.readyState === 0) {
         setStreamError('Connection is taking too long. The stream may be busy right now.');
@@ -880,10 +923,98 @@ export default function VideoPlayer({ movie, onClose }) {
     return () => clearTimeout(t);
   }, [streamUrl]);
 
-  // Initialize HLS Player or Native MP4 Stream
+  // ERR-5: put the player into the friendly unavailable state — once per id.
+  // Prunes Continue Watching (best-effort) so the dead id stops resurfacing.
+  const markTitleUnavailable = useCallback((id) => {
+    if (titleUnavailableRef.current) return;
+    titleUnavailableRef.current = true;
+    if (id) unresolvableIds.add(id);
+    removeFromWatchHistory(id);
+    probeVerdictRef.current = 'unresolvable';
+    setTitleUnavailable(true);
+    setLoading(false);
+    setStreamError(null);
+  }, []);
+
+  // ERR-5: one HEAD probe against the resolve endpoint BEFORE handing the URL
+  // to <video>. The proxy answers 404 {"error":"Title not found"} for dead
+  // ids and 404 "Stream not available / no playable stream (checked
+  // recently)" for unresolvable ones; busy hosts answer 502/504 (retryable —
+  // keep the normal error flow). A probe that cannot be read at all
+  // (native bridge, CORS-hidden status) is inconclusive: the <video>
+  // code-4-after-load guard below takes over instead. Never throws.
+  const probeStreamResolve = useCallback(async (url) => {
+    try {
+      const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+      if (res.ok || res.status === 206 || res.status === 416) return 'ok';
+      if (res.status === 404) {
+        // Max 1 retry per id: the cache-buster makes the proxy drop its
+        // "checked recently" negative cache and re-resolve once.
+        if (mediaId && !retriedOnceIds.has(mediaId)) {
+          retriedOnceIds.add(mediaId);
+          const bustUrl = url + (url.includes('?') ? '&' : '?') + 'r=' + Date.now();
+          const res2 = await fetch(bustUrl, { method: 'HEAD', cache: 'no-store' });
+          if (res2.ok || res2.status === 206 || res2.status === 416) return 'ok';
+        }
+        return 'unresolvable';
+      }
+      return 'retryable';
+    } catch (e) {
+      return 'inconclusive';
+    }
+  }, [mediaId]);
+
+  // ERR-5 resolve gate (MUST stay declared before the player-init effect so
+  // the gate closes synchronously before init runs in the same commit).
+  // Online (MovieBox) titles get one HEAD probe against the resolve endpoint
+  // per stream URL: 404 ("Title not found" / "no playable stream" / "checked
+  // recently") → friendly unavailable state; busy (5xx) or unreadable
+  // (native bridge / CORS) → gate opens and playback proceeds as before.
+  // Playable titles gain only one fast HEAD round-trip before load.
+  useEffect(() => {
+    if (!isOnlineTitle) {
+      resolveGateOpenRef.current = true;
+      return;
+    }
+
+    let dead = false;
+    resolveGateOpenRef.current = false;
+    probeVerdictRef.current = null;
+    everHadDataRef.current = false;
+    autoRecoverCountRef.current = 0;
+
+    if (mediaId && unresolvableIds.has(mediaId)) {
+      // Already gave up on this id this page session: no network, no retries.
+      markTitleUnavailable(mediaId);
+      return;
+    }
+
+    (async () => {
+      const verdict = await probeStreamResolve(streamUrl);
+      if (dead) return;
+      probeVerdictRef.current = verdict;
+      if (verdict === 'unresolvable') {
+        reportPlayerError({ kind: 'title_unavailable', code: 'resolve_404', mediaId });
+        markTitleUnavailable(mediaId);
+        return;
+      }
+      if (verdict === 'ok' && mediaId) retriedOnceIds.delete(mediaId);
+      resolveGateOpenRef.current = true;
+      setResolveGateTick(t => t + 1); // re-run the init effect, gate now open
+    })();
+
+    return () => { dead = true; };
+  }, [streamUrl, isOnlineTitle, mediaId, probeStreamResolve, markTitleUnavailable]);
+
+  // Initialize HLS Player or Native MP4 Stream.
+  // ERR-5: online titles wait for the resolve gate above before touching the
+  // <video> element; everything below is the original init path, unchanged.
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+
+    if (titleUnavailableRef.current) return;
+    if (isOnlineTitle && !resolveGateOpenRef.current) return;
 
     setLoading(true);
 
@@ -1065,7 +1196,8 @@ export default function VideoPlayer({ movie, onClose }) {
         hlsRef.current = null;
       }
     };
-  }, [streamUrl]);
+    // resolveGateTick: re-run once the ERR-5 resolve gate opens (probe passed)
+  }, [streamUrl, resolveGateTick]);
 
   // Generate stable session id for this player instance
   const sessionIdRef = useRef(`session_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`);
@@ -1368,7 +1500,13 @@ export default function VideoPlayer({ movie, onClose }) {
     const handleKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || showOnlineSubModal) return;
 
-      switch (e.key.toLowerCase()) {
+      // Remote/browser Back keys: LG webOS (461) and Samsung Tizen (10009)
+      // report no useful e.key, only these codes.
+      const isBackKey = e.key === 'Escape' || e.key === 'Back' || e.key === 'BrowserBack' ||
+        e.key === 'GoBack' || e.keyCode === 461 || e.keyCode === 10009;
+      const key = isBackKey ? 'escape' : e.key.toLowerCase();
+
+      switch (key) {
         case ' ':
         case 'k':
         case 'enter':
@@ -1377,43 +1515,51 @@ export default function VideoPlayer({ movie, onClose }) {
         case 'mediaplay':
         case 'mediapause':
           e.preventDefault();
+          triggerShowControls();
           togglePlay();
           break;
         case 'arrowleft':
         case 'j':
         case 'mediarewind':
           e.preventDefault();
+          // Seeking with hidden controls gave no feedback at all — any
+          // transport key brings the progress bar back, like every major player.
+          triggerShowControls();
           seekBy(-SEEK_STEP);
           break;
         case 'arrowright':
         case 'l':
         case 'mediafastforward':
           e.preventDefault();
+          triggerShowControls();
           seekBy(SEEK_STEP);
           break;
         case 'arrowup':
           e.preventDefault();
+          triggerShowControls();
           adjustVolume(0.1);
           break;
         case 'arrowdown':
           e.preventDefault();
+          triggerShowControls();
           adjustVolume(-0.1);
           break;
         case 'f':
           e.preventDefault();
+          triggerShowControls();
           toggleFullscreen();
           break;
         case 'm':
           e.preventDefault();
+          triggerShowControls();
           toggleMute();
           break;
         case 'v':
           e.preventDefault();
+          triggerShowControls();
           cycleViewMode();
           break;
         case 'escape':
-        case 'back':
-        case 'browserback':
           e.preventDefault();
           if (menusOpenRef.current) {
             closeAllMenus();
@@ -1428,7 +1574,7 @@ export default function VideoPlayer({ movie, onClose }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seekBy, adjustVolume, toggleFullscreen, toggleMute, cycleViewMode, onClose, showOnlineSubModal, closeAllMenus]);
+  }, [togglePlay, seekBy, adjustVolume, toggleFullscreen, toggleMute, cycleViewMode, onClose, showOnlineSubModal, closeAllMenus, triggerShowControls]);
 
   // Fullscreen & Orientation Listeners
   useEffect(() => {
@@ -1841,7 +1987,7 @@ const ISO_LANG_MAP = {
   return (
     <div
       ref={containerRef}
-      className={`pro-player-root ${isFullscreen ? 'fullscreen' : ''} ${is2xSpeedActive ? 'speed-2x-active' : ''}`}
+      className={`pro-player-root ${isFullscreen ? 'fullscreen' : ''} ${is2xSpeedActive ? 'speed-2x-active' : ''} ${showControls ? 'chrome-visible' : 'chrome-hidden'}`}
       onClick={handleToggleControls}
       onMouseMove={triggerShowControls}
       onMouseDown={handleMouseDown}
@@ -1912,7 +2058,7 @@ const ISO_LANG_MAP = {
       )}
 
       {/* Center transport — primary touch controls shown whenever chrome is visible */}
-      {showControls && !loading && !streamError && (
+      {showControls && !loading && !streamError && !titleUnavailable && (
         <div className="center-transport-overlay">
           {prevEpisode && (
             <button
@@ -2015,11 +2161,21 @@ const ISO_LANG_MAP = {
             setDuration(vd);
           }
         }}
-        onCanPlay={() => setLoading(false)}
-        onLoadedData={() => setLoading(false)}
+        onCanPlay={() => {
+          // Data arrived: the source resolved fine. Restore the single
+          // ERR-5 retry budget so a genuinely later failure can retry once.
+          everHadDataRef.current = true;
+          if (media && media.id) retriedOnceIds.delete(media.id);
+          setLoading(false);
+        }}
+        onLoadedData={() => {
+          everHadDataRef.current = true;
+          setLoading(false);
+        }}
         onProgress={updateBuffered}
         onWaiting={() => setLoading(true)}
         onPlaying={() => {
+          everHadDataRef.current = true;
           setLoading(false);
           setStreamError(null);
           setIsPlaying(true);
@@ -2035,11 +2191,42 @@ const ISO_LANG_MAP = {
         }}
         onError={() => {
           const code = videoRef.current?.error?.code;
+          const currentMediaId = media && media.id;
+
+          // ERR-5: a resolve-backed online source rejected right after load
+          // (MEDIA_ERR_SRC_NOT_SUPPORTED, no bytes ever arrived) is the
+          // signature of a dead id. No retry loop: after the single budgeted
+          // cache-busted retry, fall back to the friendly unavailable state.
+          if (
+            isOnlineTitle &&
+            Number(code) === 4 &&
+            !everHadDataRef.current &&
+            probeVerdictRef.current !== 'retryable' &&
+            !titleUnavailableRef.current
+          ) {
+            reportPlayerError({ kind: 'video_element', code, mediaId: currentMediaId });
+            if (currentMediaId && !retriedOnceIds.has(currentMediaId)) {
+              retriedOnceIds.add(currentMediaId);
+              console.warn('[Player] Source rejected after load, one cache-busted retry:', currentMediaId);
+              if (recoverAndPlayRef.current) {
+                recoverAndPlayRef.current(0);
+                return;
+              }
+            }
+            markTitleUnavailable(currentMediaId);
+            return;
+          }
+
           console.warn('[Player] Video error code:', code);
-          reportPlayerError({ kind: 'video_element', code, mediaId: media && media.id });
-          // Try auto-recovery once before giving up
+          reportPlayerError({ kind: 'video_element', code, mediaId: currentMediaId });
+          if (titleUnavailableRef.current) {
+            setLoading(false);
+            return; // fallback engaged: no recovery attempts at all
+          }
+          // Bounded auto-recovery (ERR-5: was an endless once-per-4s loop).
           const now = Date.now();
-          if (now - lastAutoRecoverRef.current > 4000) {
+          if (autoRecoverCountRef.current < 3 && now - lastAutoRecoverRef.current > 4000) {
+            autoRecoverCountRef.current += 1;
             lastAutoRecoverRef.current = now;
             console.log('[Player] Initiating auto-recovery from stream error...');
             if (recoverAndPlayRef.current) {
@@ -2064,7 +2251,7 @@ const ISO_LANG_MAP = {
       </video>
 
       {/* Buffering Indicator — branded Beam loader */}
-      {loading && !streamError && (
+      {loading && !streamError && !titleUnavailable && (
         <div className="player-buffering">
           <div className="vf-loader-stack">
             <div className="vf-loader">
@@ -2078,7 +2265,7 @@ const ISO_LANG_MAP = {
       )}
 
       {/* Playback Error Overlay */}
-      {streamError && (
+      {streamError && !titleUnavailable && (
         <div className="player-error-overlay" onClick={(e) => e.stopPropagation()}>
           <div className="player-error-card">
             <div className="player-error-icon"><TriangleAlert size={30} /></div>
@@ -2100,6 +2287,24 @@ const ISO_LANG_MAP = {
               <button className="player-error-btn close" onClick={onClose}>
                 <X size={16} />
                 <span>Close Player</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ERR-5: friendly full-screen fallback for dead/unresolvable titles.
+          One clear action (Back), no raw media error text, no retry loop. */}
+      {titleUnavailable && (
+        <div className="player-error-overlay ply-title-unavailable" onClick={(e) => e.stopPropagation()}>
+          <div className="player-error-card">
+            <div className="player-error-icon"><Clapperboard size={30} /></div>
+            <h3>This title isn&apos;t available right now</h3>
+            <p>It may no longer be available in the source catalog. Everything else in your library still works.</p>
+            <div className="player-error-actions">
+              <button className="player-error-btn close" onClick={onClose} autoFocus>
+                <ArrowLeft size={16} />
+                <span>Back</span>
               </button>
             </div>
           </div>

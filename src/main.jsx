@@ -9,6 +9,8 @@ import './styles/aurora.css'
 import './styles/premium.css'
 import { initTelemetry, reportAppError } from './telemetry.js'
 import { initActivity } from './activity.js'
+import { initTvMode } from './tvMode.js'
+initTvMode()
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -65,6 +67,31 @@ class ErrorBoundary extends Component {
     return this.props.children;
   }
 }
+
+// Recover from stale chunk hashes after a web re-deploy: an already-open tab
+// still points at old /assets/*.js names, lazy imports 404 and the tab gets
+// stuck. Reload once per session so the tab picks up the new build.
+function reloadOnceForStaleChunks() {
+  try {
+    if (sessionStorage.getItem('vf_chunk_reload') === '1') return;
+    sessionStorage.setItem('vf_chunk_reload', '1');
+  } catch {
+    /* storage blocked: reload anyway */
+  }
+  window.location.reload();
+}
+
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  reloadOnceForStaleChunks();
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  const msg = String((event && event.reason && event.reason.message) || '');
+  if (/Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i.test(msg)) {
+    reloadOnceForStaleChunks();
+  }
+});
 
 initTelemetry();
 initActivity();

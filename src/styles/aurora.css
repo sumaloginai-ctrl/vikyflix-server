@@ -41,7 +41,9 @@ body.theme-dark {
   /* ---- Type ---- */
   --text-main: #ffffff;
   --text-muted: #aab3c8;
-  --text-dim: #6c7789;
+  /* "Dim" is still text a person has to read (search hint, section counts):
+     keep it above WCAG AA 4.5:1 on the canvas. */
+  --text-dim: #7f8a9d;
 
   --fs-display: clamp(1.9rem, 5.2vw, 3.25rem);
   --fs-title: clamp(1.3rem, 3vw, 1.95rem);
@@ -107,7 +109,7 @@ body.theme-light {
 
   --text-main: #0d1220;
   --text-muted: #4b5568;
-  --text-dim: #8b93a7;
+  --text-dim: #5d667c;
 
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.07);
   --shadow-raised: 0 2px 8px rgba(15, 23, 42, 0.08), 0 20px 44px rgba(15, 23, 42, 0.12);
@@ -335,6 +337,28 @@ body {
   overflow: hidden;
   background: var(--bg-elevated);
   border-radius: inherit;
+}
+
+/* The box is sized by an inline aspect-ratio. Engines without it (Chromium
+   before 88 — several TV browsers and old WebViews) would collapse every
+   poster to zero height, i.e. an empty app. There, a padding box reserves the
+   same space and the image sits on top of it; everything else in the box is
+   already absolutely positioned. Written without `inset` for the same
+   reason. Modern engines never evaluate this block. */
+@supports not (aspect-ratio: 1 / 1) {
+  .vf-poster::before {
+    content: "";
+    display: block;
+    padding-top: var(--poster-pad, 150%);
+  }
+  .vf-poster .vf-poster-img {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 100%;
+  }
 }
 
 .vf-poster-skeleton {

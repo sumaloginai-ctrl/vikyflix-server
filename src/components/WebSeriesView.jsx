@@ -10,11 +10,10 @@ import {
 } from 'lucide-react';
 
 import { useBackHandler } from '../backNav';
-import CatalogFilterHub from './CatalogFilterHub';
 import ShelfRow from './ShelfRow';
 import Poster from './Poster';
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isItemNew } from '../onlineLibrary';
+import { getItemRecency, isItemNew, isNewReleaseItem } from '../onlineLibrary';
 
 const getMediaYear = (s) => {
   if (!s) return 0;
@@ -144,15 +143,38 @@ export default function WebSeriesView({
   const [selectedLanguages, setSelectedLanguages] = useState([]);
   const [selectedSection, setSelectedSection] = useState(initialSection || null);
 
-  // Back gesture inside a section returns to the series catalog, not Home
+  // Back inside ANY opened grid returns to the series category list (it used
+  // to register only for sections, so Back in a genre grid jumped to Home).
   const backToCatalog = useCallback(() => {
     setSelectedSection(null);
+    setSelectedGenres([]);
+    setSelectedLanguages([]);
+    setSearchQuery('');
+    setViewLayout('sections');
+    window.scrollTo({ top: 0, behavior: 'auto' });
     return true;
   }, []);
-  useBackHandler(Boolean(selectedSection), backToCatalog);
   const [sortBy, setSortBy] = useState('recent');
   const [viewLayout, setViewLayout] = useState(initialSection ? 'grid' : 'sections'); // 'sections' | 'grid'
+  const isGridOpen = Boolean(selectedSection) || selectedGenres.length > 0 || selectedLanguages.length > 0 || viewLayout === 'grid';
+  useBackHandler(isGridOpen, backToCatalog);
   const [displayCount, setDisplayCount] = useState(PAGE_SIZE);
+
+  const [showSortMenu, setShowSortMenu] = useState(false);
+  const sortRef = useRef(null);
+  useEffect(() => {
+    if (!showSortMenu) return undefined;
+    const onDoc = (e) => {
+      if (sortRef.current && !sortRef.current.contains(e.target)) setShowSortMenu(false);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setShowSortMenu(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showSortMenu]);
   const loadMoreRef = useRef(null);
 
   useEffect(() => {
@@ -198,7 +220,7 @@ export default function WebSeriesView({
     return seriesList
       .filter((show) => {
         if (selectedSection === 'new-series') {
-          if (!isItemNew(show)) return false;
+          if (!isNewReleaseItem(show)) return false;
         }
 
         if (searchQuery.trim()) {
@@ -220,7 +242,7 @@ export default function WebSeriesView({
         }
 
         if (selectedLanguages.length > 0) {
-          const showLangs = show._languages || [];
+          const showLangs = show._allLanguages || show._languages || [];
           if (!selectedLanguages.some(l => showLangs.includes(l))) return false;
         }
 
@@ -268,29 +290,35 @@ export default function WebSeriesView({
     const list = [];
     const assignedIds = new Set();
 
-    // 1. New Series Releases (strictly series released/added within the last 7 days)
-    const newCandidates = seriesList
-      .filter(s => (s.poster || s.posterUrl) && isItemNew(s) && parseFloat(s.metadata?.rating || s.rating || 0) > 0)
+    // 1. New Series Releases — the same clocks the Movies page uses: a title
+    // that ARRIVED on the source in the last week (the publish-window sync
+    // keeps arrival stamps honest) or premiered this week. Newest arrivals
+    // first; the shelf previews 24 and "See all" opens the full grid.
+    const arrivalTs = (s) => {
+      const disc = typeof s.discoveredAt === 'number' && s.discoveredAt > 0 ? s.discoveredAt : 0;
+      if (disc) return disc;
+      const rel = s.releaseDate ? new Date(s.releaseDate).getTime() : 0;
+      return !isNaN(rel) && rel > 0 ? rel : getItemRecency(s);
+    };
+    const allNew = seriesList
+      .filter(s => (s.poster || s.posterUrl) && !s.posterDead && isNewReleaseItem(s))
       .sort((a, b) => {
-        const ya = getMediaYear(a), yb = getMediaYear(b);
-        if (ya !== yb) return yb - ya;
-        const timeA = getItemRecency(a);
-        const timeB = getItemRecency(b);
-        if (timeA !== timeB) return timeB - timeA;
-        const rA = parseFloat(a.metadata?.rating || a.rating || 0);
-        const rB = parseFloat(b.metadata?.rating || b.rating || 0);
-        return rB - rA;
+        const r = arrivalTs(b) - arrivalTs(a);
+        if (r !== 0) return r;
+        return (parseFloat(b.metadata?.rating || b.rating || 0)) - (parseFloat(a.metadata?.rating || a.rating || 0));
       });
 
-    if (newCandidates.length > 0) {
-      // Dedup all 7-day new series releases so they are exclusive to this dedicated section
+    if (allNew.length > 0) {
+      // Only the previewed titles are claimed exclusively — the genre
+      // shelves below keep the rest of the week's arrivals.
+      const newCandidates = allNew.slice(0, 24);
       newCandidates.forEach(s => assignedIds.add(s.id));
       list.push({
         id: 'new-series',
-        title: 'New Series Releases (Last 7 Days)',
+        title: 'New Series Releases',
         icon: '✨',
         genreId: null,
-        count: newCandidates.length,
+        count: allNew.length,
         items: newCandidates
       });
     }
@@ -380,55 +408,51 @@ export default function WebSeriesView({
   return (
     <div className="cat-catalog">
       {/* Search, Filters & Sort Hub */}
-      <CatalogFilterHub
-        searchPlaceholder="Search web series…"
-        searchQuery={searchQuery}
-        onSearchChange={handleSearchChange}
-        genresList={genresList}
-        selectedGenres={selectedGenres}
-        toggleGenre={toggleGenre}
-        clearGenres={() => setSelectedGenres([])}
-        languagesList={languagesList}
-        selectedLanguages={selectedLanguages}
-        toggleLanguage={toggleLanguage}
-        clearLanguages={() => setSelectedLanguages([])}
-        sortOptions={SORT_OPTIONS}
-        sortBy={sortBy}
-        onSortChange={setSortBy}
-        extraControls={
-          <div className="cat-seg" role="group" aria-label="Layout">
+      {/* One All Series entry — genre browsing lives in the shelves below.
+          With a page title on the left when the sections are showing (see
+          AllMoviesView). */}
+      <div className='cat-all-row'>
+        {isShowingSections && (
+          <header className='cat-page-head'>
+            <span className='cat-page-eyebrow'>Browse by category</span>
+            <h1 className='cat-page-title'>Series</h1>
+          </header>
+        )}
+        <button
+          type='button'
+          className={`cat-rail-chip ${viewLayout === 'grid' && !selectedSection && selectedGenres.length === 0 && !searchQuery.trim() ? 'is-active' : ''}`}
+          onClick={() => { setSelectedSection(null); setSelectedGenres([]); setSelectedLanguages([]); setSearchQuery(''); setViewLayout('grid'); }}
+        >
+          📺 All Series
+        </button>
+
+        {!isShowingSections && (
+          <div className='cat-sort-wrap' ref={sortRef}>
             <button
-              type="button"
-              className={`cat-seg-btn ${isShowingSections ? 'is-active' : ''}`}
-              onClick={() => {
-                setSelectedGenres([]);
-                setSelectedLanguages([]);
-                setSelectedSection(null);
-                setSearchQuery('');
-                setViewLayout('sections');
-              }}
-              title="Categorized Sections"
-              aria-pressed={isShowingSections}
+              type='button'
+              className={`cat-rail-chip ${sortBy !== 'recent' ? 'is-active' : ''}`}
+              onClick={() => setShowSortMenu(prev => !prev)}
+              aria-expanded={showSortMenu}
             >
-              <LayoutGrid size={15} />
-              <span>Sections</span>
+              ⇅ Sort: {SORT_OPTIONS.find(o => o.id === sortBy)?.label || 'Latest'}
             </button>
-            <button
-              type="button"
-              className={`cat-seg-btn ${!isShowingSections && !selectedSection ? 'is-active' : ''}`}
-              onClick={() => {
-                setSelectedSection(null);
-                setViewLayout('grid');
-              }}
-              title="Full 3-Column Grid"
-              aria-pressed={!isShowingSections && !selectedSection}
-            >
-              <Grid size={15} />
-              <span>All Grid</span>
-            </button>
+            {showSortMenu && (
+              <div className='cat-menu cat-menu--end cat-sort-menu'>
+                {SORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type='button'
+                    className={`cat-menu-item ${sortBy === opt.id ? 'is-selected' : ''}`}
+                    onClick={() => { setSortBy(opt.id); setShowSortMenu(false); }}
+                  >
+                    {sortBy === opt.id ? '✓ ' : ''}{opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        }
-      />
+        )}
+      </div>
 
       {/* Active Section Banner (New Series) */}
       {!isShowingSections && selectedSection && (
@@ -449,7 +473,7 @@ export default function WebSeriesView({
           </button>
           <div className="cat-genre-title-wrap">
             <h2 className="cat-genre-heading">
-              ✨ New Series Releases (Last 7 Days)
+              ✨ New Series Releases · This Week
             </h2>
             <span className="cat-genre-sub">{filteredSeries.length} new web series added this week</span>
           </div>

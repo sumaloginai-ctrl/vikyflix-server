@@ -48,7 +48,7 @@ export default function SearchModal({
     hay: [
       m.title,
       (m._genres || m.metadata?.genres || []).join(' '),
-      (m._languages || []).join(' '),
+      ((m._allLanguages || m._languages) || []).join(' '),
       m.metadata?.year || m.year || '',
       m.metadata?.stars || '',
       m.metadata?.summary || ''

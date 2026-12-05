@@ -6381,9 +6381,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 2.4rem;
+  font-size: 1.5rem;
   font-weight: 900;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.55);
   background:
     linear-gradient(160deg, rgba(236, 72, 153, 0.35), rgba(139, 92, 246, 0.35)),
     var(--bg-surface, #1a1f2b);

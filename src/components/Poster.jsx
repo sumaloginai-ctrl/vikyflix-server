@@ -97,11 +97,17 @@ function Poster({
   }, [resolved]);
 
   const initial = (title || '?').trim().charAt(0).toUpperCase();
+  // Height as a percentage of width, for engines without aspect-ratio (see
+  // the @supports block next to .vf-poster): "2 / 3" → 150%.
+  const ratioPad = useMemo(() => {
+    const [w, h] = String(ratio).split('/').map((n) => parseFloat(n));
+    return w > 0 && h > 0 ? `${((h / w) * 100).toFixed(4)}%` : '150%';
+  }, [ratio]);
 
   return (
     <div
       className={`vf-poster ${className}`}
-      style={{ aspectRatio: ratio }}
+      style={{ aspectRatio: ratio, '--poster-pad': ratioPad }}
       onClick={onClick}
     >
       {status === 'loading' && <div className="vf-skeleton vf-poster-skeleton" />}

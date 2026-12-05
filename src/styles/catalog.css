@@ -686,11 +686,12 @@
 }
 
 /* ---- Artwork badges (max two: rating + type) ---- */
-
+/* In flow, so the badge row's space-between puts it top-right — the same
+   place the home shelves show it. (It was absolutely positioned inside the
+   already-positioned row, which dropped it to the poster's top-left.) */
 .cat-card-badge {
-  position: absolute;
-  top: 8px;
-  left: 8px;
+  position: relative;
+  flex-shrink: 0;
   z-index: 2;
   display: inline-flex;
   align-items: center;
