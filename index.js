@@ -289,16 +289,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 103,
-    versionName: '2.10.36',
+    versionCode: 104,
+    versionName: '2.10.37',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.10.0 — automatic error reporting, watch reports, and the subtitle upload fix.'
-      : 'Sort is back on every category grid: Highest Rated, Newest, A-Z and more — Horror and Tamil collections included.'
+      ? 'MovieFlix TV 2.10.37 — South Indian and genre shelves now lead with this year’s releases; “Recently Added” no longer shows older backfilled titles.'
+      : 'South Indian and genre shelves now lead with this year’s releases. “Recently Added” now keeps out older titles picked up in a catalog backfill.'
   });
 });
 
