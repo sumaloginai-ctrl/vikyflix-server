@@ -390,6 +390,25 @@ export function isRecentlyAddedItem(item, windowDays = 1) {
   // The arrival stamp is refreshed for rows inside the source's publish log,
   // so this is the app's own intake feed.
   const discTs = typeof item.discoveredAt === 'number' ? item.discoveredAt : 0;
-  if (!discTs) return false;
-  return Date.now() - discTs <= windowDays * 86400000;
+  if (!discTs || Date.now() - discTs > windowDays * 86400000) return false;
+
+  // Country backfills stamp every harvested row with a fresh arrival time.
+  // Without a release-year guard, a 2014 film picked up today sits beside
+  // this week's premieres under "Recently Added". Keep the shelf to the
+  // current release year; older films still live in their genre shelves.
+  const releaseTs = item.releaseDate ? new Date(item.releaseDate).getTime() : 0;
+  if (!isNaN(releaseTs) && releaseTs > 0) {
+    if (releaseTs > Date.now() + 2 * 86400000) return false;
+    return new Date(releaseTs).getFullYear() === new Date().getFullYear();
+  }
+  const year = parseInt(item.metadata?.year || item.year, 10);
+  return !isNaN(year) && year === new Date().getFullYear();
+}
+
+/** Source rows stamped with a future release date (the "2028" junk) must
+ *  not pin the top of a newest-first category shelf. */
+export function isFutureDatedItem(item, toleranceDays = 2) {
+  if (!item || !item.releaseDate) return false;
+  const relTs = new Date(item.releaseDate).getTime();
+  return !isNaN(relTs) && relTs > Date.now() + toleranceDays * 86400000;
 }

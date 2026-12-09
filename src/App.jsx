@@ -21,7 +21,7 @@ import MovieDetailsView from './components/MovieDetailsView';
 import SearchModal from './components/SearchModal';
 import AppUpdateModal from './components/AppUpdateModal';
 import VikyFlixLogo from './components/VikyFlixLogo';
-import { decorateOnlineMovie, getItemRecency, isItemNew, isNewReleaseItem, isRecentlyAddedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords } from './onlineLibrary';
+import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords } from './onlineLibrary';
 import { reportFailure, getSupportCode } from './telemetry.js';
 import {
   Film,
@@ -1316,11 +1316,12 @@ function _isExcludedItemImpl(t) {
   }, []);
 
   // A themed home row: strictly sorted by year from recent to older across the unified catalog.
-  // Titles released in the last 7 days are kept exclusively in "New Releases"
-  // until their 7 days pass, at which point they graduate into these genre shelves.
+  // New titles are NOT hidden here. A country backfill marks every freshly
+  // harvested row as "new", so the old isItemNew() gate left shelves showing
+  // last year's films while this year's premieres waited a week to appear.
   const buildMixedShelf = useCallback((predicate) => {
     return unifiedCatalog
-      .filter(m => predicate(m) && itemHasPoster(m) && !isItemNew(m) && !isExcludedItem(m))
+      .filter(m => predicate(m) && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
       .sort((a, b) => {
         const ya = getMediaYear(a);
         const yb = getMediaYear(b);
@@ -1580,7 +1581,7 @@ function _isExcludedItemImpl(t) {
     const shelves = [];
     for (const g of GENRE_RULES) {
       const items = unifiedCatalog
-        .filter(m => (m._genres || []).includes(g.id) && itemHasPoster(m) && !isExcludedItem(m) && !isNewReleaseItem(m))
+        .filter(m => (m._genres || []).includes(g.id) && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
         .sort((a, b) => {
           const ya = getMediaYear(a);
           const yb = getMediaYear(b);

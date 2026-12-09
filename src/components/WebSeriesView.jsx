@@ -13,7 +13,7 @@ import { useBackHandler } from '../backNav';
 import ShelfRow from './ShelfRow';
 import Poster from './Poster';
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isItemNew, isNewReleaseItem } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem } from '../onlineLibrary';
 
 const getMediaYear = (s) => {
   if (!s) return 0;

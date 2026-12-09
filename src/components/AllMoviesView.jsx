@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isItemNew, isNewReleaseItem, isRecentlyAddedItem, isHolidayItem } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem } from '../onlineLibrary';
 import '../styles/catalog.css';
 
 const getMediaYear = (m) => {
@@ -368,7 +368,7 @@ export default function AllMoviesView({
         if (selectedSection === 'new-releases') {
           if (!isNewReleaseItem(movie)) return false;
         } else if (selectedSection === 'recently-added') {
-          if (!isRecentlyAddedItem(movie)) return false;
+          if (!isRecentlyAddedItem(movie) || isNewReleaseItem(movie)) return false;
         } else if (selectedSection === 'holiday') {
           if (!isHolidayItem(movie)) return false;
         } else if (selectedSection === 'indian-movies') {
@@ -546,9 +546,10 @@ export default function AllMoviesView({
     for (const genre of genresList) {
       const match = movies.filter(m => {
         if (assignedIds.has(m.id)) return false;
-        // Graduation: a title lives in New Releases for its 30 days and
-        // only then joins its genre shelf — no simultaneous membership.
-        if (isNewReleaseItem(m)) return false;
+        if (isFutureDatedItem(m)) return false;
+        // New Releases must not starve the genre rows: a title can be new
+        // and still belong in its category. Only the 24 previewed titles
+        // are claimed exclusively above.
         return (m._genres || []).includes(genre.id);
       });
 
