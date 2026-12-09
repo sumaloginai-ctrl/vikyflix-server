@@ -13,7 +13,7 @@ import { useBackHandler } from '../backNav';
 import ShelfRow from './ShelfRow';
 import Poster from './Poster';
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isNewReleaseItem } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem, pickPrimaryGenre } from '../onlineLibrary';
 
 const getMediaYear = (s) => {
   if (!s) return 0;
@@ -238,7 +238,8 @@ export default function WebSeriesView({
           const showGenres = (show._genres || []).length
             ? show._genres
             : (show.metadata?.genres || (show.metadata?.genre ? show.metadata.genre.split(',').map(s=>s.trim()) : []));
-          if (!selectedGenres.some(g => showGenres.includes(g))) return false;
+          const primary = show._primaryGenre || pickPrimaryGenre(showGenres);
+          if (!selectedGenres.includes(primary)) return false;
         }
 
         if (selectedLanguages.length > 0) {
@@ -330,7 +331,7 @@ export default function WebSeriesView({
         const showGenres = (s._genres || []).length
           ? s._genres
           : (s.metadata?.genres || (s.metadata?.genre ? s.metadata.genre.split(',').map(x=>x.trim()) : []));
-        return showGenres.includes(genre.id);
+        return (s._primaryGenre || pickPrimaryGenre(showGenres)) === genre.id;
       });
 
       if (match.length >= 2) {

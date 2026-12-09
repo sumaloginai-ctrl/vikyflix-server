@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, pickPrimaryGenre } from '../onlineLibrary';
 import '../styles/catalog.css';
 
 const getMediaYear = (m) => {
@@ -384,8 +384,12 @@ export default function AllMoviesView({
           if (!title.includes(q) && !genres.includes(q) && !year.includes(q)) return false;
         }
 
-        if (selectedGenres.length > 0 && !selectedGenres.some(g => (movie._genres || []).includes(g))) {
-          return false;
+        // A genre grid is a PRIMARY-genre grid, matching the row it came
+        // from. Without this, "Comedy" showed horror-comedies that the home
+        // Comedy row (which assigns one primary genre) did not.
+        if (selectedGenres.length > 0) {
+          const primary = movie._primaryGenre || pickPrimaryGenre(movie._genres || []);
+          if (!selectedGenres.includes(primary)) return false;
         }
 
         if (selectedLanguages.length > 0 && !selectedLanguages.some(l => (movie._allLanguages || movie._languages || []).includes(l))) {
@@ -550,7 +554,9 @@ export default function AllMoviesView({
         // New Releases must not starve the genre rows: a title can be new
         // and still belong in its category. Only the 24 previewed titles
         // are claimed exclusively above.
-        return (m._genres || []).includes(genre.id);
+        // ONE home per genre row: the most defining genre wins, so a
+        // horror-comedy lands in Horror and never in Comedy.
+        return (m._primaryGenre || pickPrimaryGenre(m._genres || [])) === genre.id;
       });
 
       if (match.length >= 2) {

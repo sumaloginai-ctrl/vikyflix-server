@@ -21,7 +21,7 @@ import MovieDetailsView from './components/MovieDetailsView';
 import SearchModal from './components/SearchModal';
 import AppUpdateModal from './components/AppUpdateModal';
 import VikyFlixLogo from './components/VikyFlixLogo';
-import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords } from './onlineLibrary';
+import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords, orderGenresForDisplay, pickPrimaryGenre } from './onlineLibrary';
 import { reportFailure, getSupportCode } from './telemetry.js';
 import {
   Film,
@@ -132,7 +132,7 @@ function _catalogYear(item) {
   return !isNaN(p) && p > 1900 ? p : 0;
 }
 
-const _CANONICAL_GENRES = new Set(['Action', 'Sci-Fi', 'Thriller', 'Comedy', 'Drama', 'Horror', 'Romance', 'Crime', 'Fantasy']);
+const _CANONICAL_GENRES = new Set(['Action', 'Sci-Fi', 'Thriller', 'Comedy', 'Drama', 'Horror', 'Romance', 'Crime', 'Fantasy', 'Documentary']);
 function _canonGenre(g) {
   const s = String(g || '').trim();
   if (!s) return s;
@@ -161,9 +161,27 @@ function dedupeCatalogItems(items) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(m);
   }
+  const applyGenreOrder = (item, genres) => {
+    if (!item) return item;
+    const ordered = orderGenresForDisplay(genres);
+    if (!ordered.length) return item;
+    return {
+      ...item,
+      _genres: ordered,
+      _primaryGenre: pickPrimaryGenre(ordered),
+      metadata: item.metadata ? { ...item.metadata, genres: ordered } : item.metadata
+    };
+  };
   const result = [];
   for (const group of groups.values()) {
-    if (group.length === 1) { result.push(group[0]); continue; }
+    if (group.length === 1) {
+      const only = group[0];
+      const gs = only?._genres
+        || only?.metadata?.genres
+        || (typeof only?.genre === 'string' ? [only.genre] : []);
+      result.push(applyGenreOrder(only, Array.isArray(gs) ? gs : []));
+      continue;
+    }
     const score = (m) => {
       let s = 0;
       if (!m?._online) s += 100;
@@ -192,8 +210,10 @@ function dedupeCatalogItems(items) {
       if (Array.isArray(m?.metadata?.genres)) for (const g of m.metadata.genres) addGenre(g);
     }
     if (genreList.length) {
-      kept._genres = genreList;
-      if (kept.metadata) kept.metadata = { ...kept.metadata, genres: genreList };
+      const ordered = orderGenresForDisplay(genreList);
+      kept._genres = ordered;
+      kept._primaryGenre = pickPrimaryGenre(ordered);
+      if (kept.metadata) kept.metadata = { ...kept.metadata, genres: ordered };
     }
     // Language = the PRIMARY card's classification only. Unioning languages
     // across the group made a Tamil-dubbed sibling edition file an English
@@ -1473,24 +1493,19 @@ function _isExcludedItemImpl(t) {
   );
 
   // 6. South Cinema Showcase (Tamil / Telugu / Malayalam / Kannada) — merged
+  // Origin only. A language-tagged row is an AUDIO edition, not proof of the
+  // film's nationality: MovieBox ships "Chaalchitro [Tamil]" (a Bengali
+  // series) and "Student of the Year 3 [Malayalam]" (a Hindi film), and the
+  // old dub-evidence rule pulled both into this shelf. The original-language
+  // stamp is authoritative; when it is missing, decorateOnlineMovie marks
+  // mixed-dub editions as unknown and they stay out rather than guessing.
   const southCinemaShelf = useMemo(
     () => buildMixedShelf(m => {
-      // Strictly Indian cinema origin (not Hollywood/foreign movies dubbed into South languages)
-      const isIndianOrigin = m.countryName === 'India' || (!m.countryName && !m._online) || ['Kollywood', 'Tollywood', 'Mollywood', 'Sandalwood'].includes(m._industry);
-      if (!isIndianOrigin) return false;
-      // The original-language stamp is the primary signal, but hundreds of
-      // Indian films carry no authoritative stamp (their detail feed never
-      // flags the original edition). A South-language AUDIO edition on an
-      // Indian film is itself strong evidence — Comrade Kalyan ships Tamil,
-      // Hindi, Kannada and Malayalam dubs. Without this they vanish from
-      // the shelf entirely.
-      if ((m._allLanguages || m._languages || []).some(l => ['Tamil', 'Telugu', 'Malayalam', 'Kannada'].includes(l))) return true;
-      // Dub evidence is a FALLBACK for unstamped films only — a Hindi film
-      // with South dubs is still a Hindi film (Jhaad Phoonk leaked in here).
-      if (m.originalLanguage === 'Hindi') return false;
-      if (/\[\s*hindi\s*\]|\bhindi\b\s*$/i.test(String(m.title || ''))) return false;
-      const dubLangs = (m.audioVersions || []).map(a => a.language);
-      return dubLangs.some(l => ['Tamil', 'Telugu', 'Malayalam', 'Kannada'].includes(l));
+      const originLangs = (m._languages && m._languages.length)
+        ? m._languages
+        : (m.originalLanguage ? [m.originalLanguage] : []);
+      if (!originLangs.some(l => ['Tamil', 'Telugu', 'Malayalam', 'Kannada'].includes(l))) return false;
+      return m.countryName === 'India' || (!m.countryName && !m._online) || ['Kollywood', 'Tollywood', 'Mollywood', 'Sandalwood'].includes(m._industry);
     }),
     [buildMixedShelf]
   );
@@ -1516,9 +1531,8 @@ function _isExcludedItemImpl(t) {
   const genreCounts = useMemo(() => {
     const counts = {};
     for (const m of unifiedCatalog) {
-      for (const g of (m._genres || [])) {
-        counts[g] = (counts[g] || 0) + 1;
-      }
+      const primary = m._primaryGenre || pickPrimaryGenre(m._genres || []);
+      if (primary) counts[primary] = (counts[primary] || 0) + 1;
     }
     return counts;
   }, [unifiedCatalog]);
@@ -1581,7 +1595,7 @@ function _isExcludedItemImpl(t) {
     const shelves = [];
     for (const g of GENRE_RULES) {
       const items = unifiedCatalog
-        .filter(m => (m._genres || []).includes(g.id) && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
+        .filter(m => (m._primaryGenre || pickPrimaryGenre(m._genres || [])) === g.id && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
         .sort((a, b) => {
           const ya = getMediaYear(a);
           const yb = getMediaYear(b);

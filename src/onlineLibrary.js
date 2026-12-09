@@ -138,6 +138,39 @@ export function mapCatalogGenres(rawGenres) {
   return [...mapped, ...raw.filter((genre) => !mapped.has(genre))];
 }
 
+// A title can legitimately carry several genres, but a shelf row needs ONE
+// home. Ordering by "most defining" genre keeps broad umbrella tags (Drama,
+// Comedy) from pulling a horror film or a sci-fi film into the wrong row.
+// Example: "Unholy Night" is Comedy + Horror at the source; it belongs in
+// Horror, not Comedy. Documentary is distinct (non-fiction) and leads.
+const PRIMARY_GENRE_PRIORITY = [
+  'Documentary', 'Horror', 'Sci-Fi', 'Fantasy', 'Crime',
+  'Thriller', 'Action', 'Romance', 'Comedy', 'Drama'
+];
+const PRIMARY_GENRE_LOOKUP = new Set(PRIMARY_GENRE_PRIORITY.map((g) => g.toLowerCase()));
+
+export function pickPrimaryGenre(genres) {
+  const list = (Array.isArray(genres) ? genres : []).map((g) => String(g || '').trim());
+  for (const priority of PRIMARY_GENRE_PRIORITY) {
+    if (list.some((g) => g.toLowerCase() === priority.toLowerCase())) return priority;
+  }
+  return list[0] || '';
+}
+
+// Canonical genre order for cards, shelves and detail pages: the primary
+// genre first, then any other known shelf genre, then free-form source tags.
+export function orderGenresForDisplay(genres) {
+  const list = [...new Set((Array.isArray(genres) ? genres : [])
+    .map((g) => String(g || '').trim())
+    .filter(Boolean))];
+  const present = new Set(list.map((g) => g.toLowerCase()));
+  // Emit the canonical spelling ("Drama", "Sci-Fi") even when the source
+  // shipped "drama" — card meta must never show a raw lowercase tag.
+  const known = PRIMARY_GENRE_PRIORITY.filter((g) => present.has(g.toLowerCase()));
+  const rest = list.filter((g) => !PRIMARY_GENRE_LOOKUP.has(g.toLowerCase()));
+  return [...known, ...rest];
+}
+
 // The MovieBox site slaps language/quality brackets onto titles —
 // "Gatta Kusthi [Hindi]", "The Vvaan [Hindi][CAM]" — even when the row's
 // audio is the original language. The app keeps the display name clean
@@ -145,16 +178,23 @@ export function mapCatalogGenres(rawGenres) {
 const TITLE_LANG_RE = /^[a-z\s]*\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|korean|japanese|chinese|mandarin|cantonese|spanish|filipino|tagalog|indonesian|turkish|arabic|russian|urdu|dutch|polish|marathi|dual\s*audio)(\s+dubbed)?\b/i;
 const TITLE_QUALITY_RE = /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed)$/i;
 const TITLE_FORMAT_RE = /^(full movie|full episode|full episodes|full series|complete series|movie|web series|tv series)$/i;
+// MovieBox also ships per-region EDITIONS, not just audio languages. The
+// "Version française" row of a film duplicated the Hindi row on every shelf:
+// both displayed the same clean title, so the catalog looked like it had two
+// copies. These tags identify an edition, never part of the film's name.
+const TITLE_EDITION_RE = /^(version\s+fran[çc]aise|version\s+originale|en\s+fran[çc]ais|vf|vostfr|vf\s*\/\s*vostfr|espa[nñ]ol|latino|deutsch|italiano|portugu[êe]s|original\s+audio|original|multi\s*audio)$/i;
 
 export function cleanCatalogTitle(raw) {
   let t = String(raw || '');
-  // Drop bracketed language/quality tags: [Hindi], (English Dubbed), [CAM]…
+  // Drop bracketed language/quality/edition tags: [Hindi], (English Dubbed),
+  // [CAM], [Version française]…
   t = t.replace(/[\[\(]([^\]\)]{1,32})[\]\)]/g, (full, inner) => {
     const w = inner.trim();
-    return TITLE_LANG_RE.test(w) || TITLE_QUALITY_RE.test(w) || TITLE_FORMAT_RE.test(w) ? ' ' : full;
+    return TITLE_LANG_RE.test(w) || TITLE_QUALITY_RE.test(w) || TITLE_FORMAT_RE.test(w) || TITLE_EDITION_RE.test(w) ? ' ' : full;
   });
-  // Trailing language word: "The Traitors Telugu" → "The Traitors"
+  // Trailing language/edition word: "The Traitors Telugu" → "The Traitors"
   t = t.replace(/\s*[-–]?\s*\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|korean|japanese|chinese|mandarin|spanish|filipino|indonesian|turkish|arabic|russian|urdu|marathi)\s*(dubbed)?\s*$/i, '');
+  t = t.replace(/\s*[-–]?\s*\bversion\s+fran[çc]aise\s*$/i, '');
   return t.replace(/\s{2,}/g, ' ').replace(/[\s\-–]+$/, '').trim();
 }
 
@@ -236,6 +276,8 @@ export function decorateOnlineMovie(m) {
   if (isExcludedOnline(m)) return null;
   const rawGenres = Array.isArray(m.genres) ? m.genres : (m.genres ? [m.genres] : []);
   const mappedGenres = mapCatalogGenres(rawGenres);
+  const orderedGenres = orderGenresForDisplay(mappedGenres);
+  const primaryGenre = pickPrimaryGenre(orderedGenres);
   // The card's language = the film's ORIGINAL language — never a dub.
   // MovieBox serves one row per audio edition ("Drones [Tamil][CAM]"), so
   // classifying by the edition's audio filed English films under "Tamil"
@@ -249,11 +291,26 @@ export function decorateOnlineMovie(m) {
     ? m.originalLanguage
     : null;
   const countryLang = COUNTRY_LANGUAGE[String(m.countryName || '').trim()] || null;
+  const detectedLang = detectOnlineLanguage(m);
+  // An Indian row whose title is a language-tagged DUB edition and whose
+  // editions include a different non-South Indian language has no reliable
+  // origin: "Chaalchitro [Tamil]" is a Bengali series with Hindi/Telugu
+  // dubs, and "Student of the Year 3 [Malayalam]" is a Hindi film. Claiming
+  // the title's tag as the film's language put those dubs in Tamil/Malayalam
+  // shelves. Unknown is the honest answer until the source stamps the
+  // original; such a title simply claims no language collection.
+  const AMBIGUOUS_ORIGIN_LANGS = new Set(['Hindi', 'Bengali', 'Punjabi', 'Marathi', 'Gujarati', 'Urdu']);
+  const isIndianCountry = String(m.countryName || '').trim() === 'India';
+  const editionLangs = Array.isArray(m.audioVersions)
+    ? m.audioVersions.map((v) => v && v.language).filter((l) => l && !/^(original|dual(\s+audio)?)$/i.test(l))
+    : [];
+  const ambiguousDubOrigin = isIndianCountry && !stamped && !countryLang && detectedLang
+    && editionLangs.some((l) => AMBIGUOUS_ORIGIN_LANGS.has(l) && l !== detectedLang);
   // language may legitimately be null ("unknown") — such a title claims NO
   // language category rather than a wrong one. It stays reachable through
   // search, genres and home shelves, and the enrichment stamp promotes it
   // into its true category the moment the source reveals the original.
-  const language = stamped || countryLang || detectOnlineLanguage(m);
+  const language = ambiguousDubOrigin ? null : (stamped || countryLang || detectedLang);
   const industry = isForeignOrigin ? "Hollywood" : detectOnlineIndustry(m);
   const releaseTs = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
   const y = parseInt(m.year, 10);
@@ -281,39 +338,20 @@ export function decorateOnlineMovie(m) {
       rating: m.rating,
       year: m.year,
       summary: displayDescription,
-      genres: rawGenres
+      genres: orderedGenres
     },
-    // Web catalog labels first (drive the genre filters), raw tags kept too
-    _genres: mappedGenres,
-    // Amazon-style multi-collection membership: an Indian film belongs to
-    // EVERY language it is made/spoken in. The original-language stamp leads,
-    // and audio editions add memberships — an Indian film with a Tamil dub
-    // is discoverable in the Tamil collection (its unstamped original was
-    // previously invisible there: the Tamil hub showed only ~338 titles).
-    // Foreign films never gain Indian-language memberships from dubs.
-    // _languages = the film's ORIGINAL language(s) — the region-exclusion
-    // scanner reads this, so it must never contain dub languages.
-    // _allLanguages = original + Indian-language audio editions, used ONLY
-    // for collection membership (Amazon-style: an Indian film with a Tamil
-    // edition is discoverable in the Tamil collection). Foreign films never
-    // gain Indian-language memberships from dubs.
+    // Canonical order (primary genre first) so every shelf, card and detail
+    // page agrees on what kind of film this is. Free-form source tags follow.
+    _genres: orderedGenres,
+    _primaryGenre: primaryGenre,
+    // Language collections are ORIGIN collections. A dub is an audio option,
+    // not a second nationality: the Tamil edition of a Hindi film must not
+    // appear in Tamil Cinema, and the Hindi edition of a Tamil film belongs
+    // to Tamil Cinema (the film's origin), not Bollywood. When the source
+    // gives no reliable original language the title claims no language
+    // collection instead of a wrong one.
     _languages: language ? [language] : [],
-    _allLanguages: (() => {
-      const INDIAN = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Punjabi', 'Gujarati', 'Marathi', 'Bengali'];
-      // A KNOWN primary language is exclusive — a Hindi film with a Tamil
-      // dub stays only in the Hindi collection (its dub is an audio option,
-      // not its cinema). Dub memberships rescue only films whose original
-      // language is UNKNOWN.
-      if (language) return [language];
-      const langs = [];
-      if (String(m.countryName || '').trim() === 'India' && Array.isArray(m.audioVersions)) {
-        for (const v of m.audioVersions) {
-          const l = v && v.language;
-          if (l && INDIAN.includes(l) && !langs.includes(l)) langs.push(l);
-        }
-      }
-      return langs;
-    })(),
+    _allLanguages: language ? [language] : [],
     _industry: industry,
     _online: true
   };
