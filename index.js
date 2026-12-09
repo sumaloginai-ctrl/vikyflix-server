@@ -289,16 +289,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 104,
-    versionName: '2.10.37',
+    versionCode: 105,
+    versionName: '2.10.38',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.10.37 — South Indian and genre shelves now lead with this year’s releases; “Recently Added” no longer shows older backfilled titles.'
-      : 'South Indian and genre shelves now lead with this year’s releases. “Recently Added” now keeps out older titles picked up in a catalog backfill.'
+      ? 'MovieFlix TV 2.10.38 — each title now belongs to one clear genre row (horror-comedies stay in Horror), duplicate language editions are merged, and South Cinema only lists films whose original language is Tamil, Telugu, Malayalam or Kannada.'
+      : 'Categories now assign each title one clear genre, so horror films no longer appear in Comedy. Duplicate language editions are merged, and South Cinema lists only Tamil, Telugu, Malayalam and Kannada originals.'
   });
 });
 
