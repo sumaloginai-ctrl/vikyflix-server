@@ -809,7 +809,7 @@ async function refreshLatestFeed(pageCount = 5) {
 
 // Merge freshly mapped titles into the live catalog and persist the result.
 // Shared by the latest-release refresh and the country-partitioned backfill.
-async function mergeCatalogItems(newItems, { origin, reason = 'catalog-merge', label = 'catalog' } = {}) {
+async function mergeCatalogItems(newItems, { origin, reason = 'catalog-merge', label = 'catalog', enrich = true } = {}) {
   const existing = Array.isArray(inMemoryCache?.movies) ? inMemoryCache.movies : [];
   const existingMap = new Map();
   for (const item of existing) {
@@ -945,7 +945,7 @@ async function mergeCatalogItems(newItems, { origin, reason = 'catalog-merge', l
     console.warn(`[MovieBox] ${label} kept in memory; cache write was refused.`);
   }
 
-  enrichEditionSweep().catch(() => {});
+  if (enrich) enrichEditionSweep().catch(() => {});
   return { addedCount, updatedCount, total: sorted.length, changed: true };
 }
 
@@ -972,22 +972,30 @@ async function deepHarvestCountries({
   countryDelayMs = 120
 } = {}) {
   if (deepHarvestRunning) return { skipped: 'already-running' };
-  if (isRefreshing) return { skipped: 'refresh-running' };
   deepHarvestRunning = true;
   const startedAt = Date.now();
   const origin = await siteOrigin().catch(() => CATALOG_HOST);
-  const collected = new Map();
   const known = new Set((inMemoryCache?.movies || []).map(m => String(m.subjectId)));
   let requests = 0;
   let pageFailures = 0;
+  let addedCount = 0;
+  let updatedCount = 0;
+  let collectedCount = 0;
+  let total = inMemoryCache?.movies?.length || 0;
 
   console.log(`[MovieBox] Deep country harvest started (${countries.length} countries × ${channelIds.length} channels, up to ${maxPages} pages each)...`);
   try {
+    // A front-page sync may already be running when this timer fires. Wait
+    // for it rather than skipping, which would postpone the backfill a week.
+    for (let waited = 0; isRefreshing && waited < 5 * 60 * 1000; waited += 5000) {
+      await new Promise(r => setTimeout(r, 5000));
+    }
     for (const channelId of channelIds) {
       const subjectType = channelId === 2 ? 2 : 1;
       for (let ci = 0; ci < countries.length; ci++) {
         const country = countries[ci];
         const countryIds = new Set();
+        const countryItems = new Map();
         let deadPages = 0;
         let countryPages = 0;
 
@@ -1020,51 +1028,58 @@ async function deepHarvestCountries({
             if (!id || countryIds.has(id)) continue;
             countryIds.add(id);
             addedIds++;
-            if (collected.has(id)) continue;
+            if (countryItems.has(id)) continue;
             const m = mapItem(it);
             if (!m || m.subjectType !== subjectType) continue;
             const hasArt = typeof m.posterUrl === 'string' && m.posterUrl.startsWith('http');
             if (!hasArt || (!m.year && !m.releaseDate)) continue;
             if (m.genres.includes('Animation')) continue;
             if (isAudiobook(m) || isAnime(m) || isAdult(m) || isBengali(m) || isUrdu(m) || isNigerian(m) || isFilipino(m)) continue;
-            collected.set(id, m);
+            countryItems.set(id, m);
           }
 
           if (addedIds === 0) deadPages++; else deadPages = 0;
           if (deadPages >= 10) break;
           if (page % 20 === 0) {
-            console.log(`[MovieBox] Deep harvest ch${channelId} ${country} p${page}: ${collected.size} new title(s) collected, ${known.size} already catalogued.`);
+            console.log(`[MovieBox] Deep harvest ch${channelId} ${country} p${page}: ${countryItems.size} new title(s) collected, ${known.size} already catalogued.`);
           }
           await new Promise(r => setTimeout(r, 90));
         }
 
         const newForCountry = [...countryIds].filter(id => !known.has(id)).length;
         console.log(`[MovieBox] Deep harvest ch${channelId} ${country}: ${countryPages} page(s), ${countryIds.size} unique, ${newForCountry} not yet catalogued.`);
+        if (countryItems.size) {
+          collectedCount += countryItems.size;
+          // Merge each country immediately: a multi-hour pass must not lose
+          // its work if the process restarts before the last partition.
+          const result = await mergeCatalogItems(Array.from(countryItems.values()), {
+            origin,
+            reason: 'deep-country-harvest',
+            label: `Deep harvest ch${channelId} ${country}`,
+            enrich: false
+          });
+          addedCount += result.addedCount;
+          updatedCount += result.updatedCount;
+          total = result.total;
+        }
         await new Promise(r => setTimeout(r, countryDelayMs));
       }
     }
 
-    let result = { addedCount: 0, updatedCount: 0, total: inMemoryCache?.movies?.length || 0, changed: false };
-    if (collected.size) {
-      result = await mergeCatalogItems(Array.from(collected.values()), {
-        origin,
-        reason: 'deep-country-harvest',
-        label: 'Deep country harvest'
-      });
-    }
+    if (collectedCount) enrichEditionSweep().catch(() => {});
     deepHarvestLast = {
       at: new Date().toISOString(),
       countries: countries.length,
       channelIds,
       requests,
       pageFailures,
-      collected: collected.size,
-      addedCount: result.addedCount,
-      updatedCount: result.updatedCount,
-      total: result.total,
+      collected: collectedCount,
+      addedCount,
+      updatedCount,
+      total,
       ms: Date.now() - startedAt
     };
-    console.log(`[MovieBox] Deep country harvest finished: ${requests} request(s), ${collected.size} new title(s) collected, ${result.addedCount} added, ${result.total} total in ${Math.round((Date.now() - startedAt) / 1000)}s.`);
+    console.log(`[MovieBox] Deep country harvest finished: ${requests} request(s), ${collectedCount} title(s) processed, ${addedCount} added, ${total} total in ${Math.round((Date.now() - startedAt) / 1000)}s.`);
     return deepHarvestLast;
   } catch (e) {
     console.error('[MovieBox] Deep country harvest failed:', e.message);
