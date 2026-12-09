@@ -113,8 +113,22 @@ const AUDIO_LANGS = {
   thai: 'Thai', indonesian: 'Indonesian', vietnamese: 'Vietnamese',
   filipino: 'Filipino', tagalog: 'Filipino', urdu: 'Urdu', dutch: 'Dutch',
   polish: 'Polish', original: 'Original', dual: 'Dual Audio',
-  'dual audio': 'Dual Audio'
+  'dual audio': 'Dual Audio',
+  // Per-region EDITION tags the source puts in the title. They are language
+  // editions just like "[Hindi]" and must merge into the host card instead
+  // of appearing as a second copy of the same film ("Version française").
+  'version française': 'French', 'version francaise': 'French',
+  'en français': 'French', 'en francais': 'French', vf: 'French', vostfr: 'French',
+  'español': 'Spanish', espanol: 'Spanish', latino: 'Spanish',
+  deutsch: 'German', italiano: 'Italian', 'português': 'Portuguese',
+  portugues: 'Portuguese', 'русский': 'Russian', 'türkçe': 'Turkish', turkce: 'Turkish'
 };
+
+// Declared before the boot-time merge runs: normalizeDubKey() is called while
+// the cache loads (top of this module), so late const declarations would throw
+// a temporal-dead-zone error before the server can listen.
+const QUALITY_RE = /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed)$/i;
+const EDITION_TAG_RE = /^(version\s+fran[çc]aise|en\s+fran[çc]ais|vf|vostfr|vf\s*\/\s*vostfr|espa[nñ]ol|latino|deutsch|italiano|portugu[êe]s|original\s+audio|original|multi\s*audio)$/i;
 
 // The detail API's dubs[] entries carry ISO codes ('en', 'ta', 'ptbr'…).
 // lanName for the original edition is just "Original Audio", so the code is
@@ -1335,20 +1349,21 @@ function parseAudioLabel(title) {
   return null;
 }
 
-const QUALITY_RE = /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed)$/i;
-
 function normalizeDubKey(title) {
   let t = String(title || '');
-  // Drop only bracketed LANGUAGE or QUALITY tags; keep subtitles, years and
-  // other distinguishing text so different films/sequels don't collapse.
+  // Drop only bracketed LANGUAGE, EDITION or QUALITY tags; keep subtitles,
+  // years and other distinguishing text so different films/sequels don't
+  // collapse. "[Version française]" is an edition of the same film, not a
+  // different title.
   t = t.replace(/[[(]([^\]\)]{1,32})[\])]/g, (full, inner) => {
     const w = String(inner).trim();
     const isLang = /^(english|hindi|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|french|german|italian|turkish|russian|arabic|portuguese|filipino|tagalog|indonesian|vietnamese|thai|urdu|dutch|polish|original|dual|dual audio)$/i.test(w);
-    if (isLang || /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed|full movie|full episode|full episodes|full series|complete series|movie|web series|tv series)$/i.test(w)) return ' ';
+    if (isLang || EDITION_TAG_RE.test(w) || QUALITY_RE.test(w) || /^(full movie|full episode|full episodes|full series|complete series|movie|web series|tv series)$/i.test(w)) return ' ';
     return full;
   });
   // Trailing language word (no brackets).
   t = t.replace(/\s*[-–]?\s*\b(english|hindi|tamil|telugu|malayalam|kannada|bengali|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|french|german|italian|turkish|russian|arabic|portuguese|filipino|tagalog|indonesian|vietnamese|thai|urdu|dutch|polish)\s*(dubbed)?\s*$/i, '');
+  t = t.replace(/\s*[-–]?\s*version\s+fran[çc]aise\s*$/i, '');
   return t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
@@ -1820,7 +1835,11 @@ async function enrichEditionSweep(maxCards = 400, budgetMs = 240000) {
   let seriesDone = 0;
   while (done < maxCards && Date.now() - t0 < budgetMs) {
     const card = all[idx];
-    if (card && !card.dubsEnriched) {
+    // Also revisit cards enriched by an older sweep that never recorded the
+    // ORIGINAL language. Without this, cards such as "Pushpaka Vimanam
+    // [Malayalam]" (original Telugu) stay unstamped forever and drop out of
+    // every language collection.
+    if (card && (!card.dubsEnriched || (!card.originalLanguage && !card.originalLanguageChecked))) {
       await enrichCardEditions(card);
       done++;
       if (card.subjectType === 2) seriesDone++;
@@ -1878,7 +1897,13 @@ function stampOriginalLanguage(card, dubs) {
 async function enrichCardEditions(card) {
   // A card can carry 2 editions from sibling merges and still be missing
   // ten more — track enrichment with an explicit marker, never a count.
-  if (!card || !card.title || card.dubsEnriched) return card;
+  // Cards stamped by an older sweep may be dubsEnriched but still have no
+  // originalLanguage; revisit those once so genuine South titles recover
+  // their language collection. originalLanguageChecked stops empty-source
+  // cards from being retried forever.
+  if (!card || !card.title) return card;
+  const needsOriginStamp = !card.originalLanguage && !card.originalLanguageChecked;
+  if (card.dubsEnriched && !needsOriginStamp) return card;
   const cleanSubId = String(card.subjectId || card.id || '').replace(/^mb_/, '');
   if (!cleanSubId) return card;
 
@@ -1898,6 +1923,7 @@ async function enrichCardEditions(card) {
       const dubs = detail?.data?.subject?.dubs;
       if (!Array.isArray(dubs)) return;            // network/parse failure — retry later
       stampOriginalLanguage(card, dubs);
+      card.originalLanguageChecked = true;
       if (dubs.length <= 1) {                       // upstream has no other editions
         card.dubsEnriched = true;
         return;
