@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300">
+  <!-- Christmas theme: near snowfall tile. Alpha-mask source; one dendrite
+       flake path reused in seven groups with varied scale and rotation. -->
+  <g stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" fill="none">
+    <g transform="translate(46 52) rotate(12)"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2.5 -5L0 -8L2.5 -5M-2.5 5L0 8L2.5 5"/></g>
+    <g transform="translate(128 36) rotate(40) scale(0.8)"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2.5 -5L0 -8L2.5 -5M-2.5 5L0 8L2.5 5"/></g>
+    <g transform="translate(222 84) rotate(70) scale(1.15)"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2.5 -5L0 -8L2.5 -5M-2.5 5L0 8L2.5 5"/></g>
+    <g transform="translate(78 148) rotate(100) scale(0.9)"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2.5 -5L0 -8L2.5 -5M-2.5 5L0 8L2.5 5"/></g>
+    <g transform="translate(186 170) rotate(150) scale(1.25)"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2.5 -5L0 -8L2.5 -5M-2.5 5L0 8L2.5 5"/></g>
+    <g transform="translate(52 236) rotate(200) scale(0.85)"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2.5 -5L0 -8L2.5 -5M-2.5 5L0 8L2.5 5"/></g>
+    <g transform="translate(248 252) rotate(240) scale(1.05)"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2.5 -5L0 -8L2.5 -5M-2.5 5L0 8L2.5 5"/></g>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="160" cy="266" r="1.8"/>
+    <circle cx="286" cy="30" r="1.6"/>
+    <circle cx="14" cy="96" r="1.5"/>
+    <circle cx="258" cy="206" r="1.9"/>
+    <circle cx="110" cy="94" r="1.4"/>
+  </g>
+</svg>

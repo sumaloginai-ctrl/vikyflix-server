@@ -1,0 +1,986 @@
+/* ==========================================================================
+   MOVIEFLIX - SEASONAL THEME: "CHRISTMAS" (evergreen night + cranberry gold)
+   --------------------------------------------------------------------------
+   TEAM DESIGN seasonal program (Skills/teams.md). This file is INERT by
+   contract: every rule is scoped under html[data-season='christmas'], so the
+   default look stays byte-identical until the theme engine (dev-theme-engine)
+   writes document.documentElement.dataset.season = 'christmas'.
+   Rollback = remove the attribute (engine constant) - no rebuild needed.
+
+   LAYERS (AGENTS.md golden rule 3 - say which layer you edit):
+   - Values only, no structure: this file redefines the aurora.css token
+     values and the premium.css --pm-* values under the attribute, plus
+     pixel-level overrides where premium paints literals with !important.
+   - Every selector below out-ranks premium.css by the attribute prefix
+     (html[data-season] adds 0-1-0 specificity); rules that fight a
+     premium.css !important declaration carry !important themselves.
+   - The player surface (.pro-player-root) is deliberately untouched: no
+     snow, no recolor - playback stays achromatic and clean.
+
+   REQUIRED WIRING (lead-owned, web/src/main.jsx, after premium.css):
+     import './styles/theme-christmas.css'
+
+   Engine floor notes (ERR-17): no :has(), no oklch(), no color-mix(), no
+   inset shorthand, no aspect-ratio dependence, clamp() avoided. Mask usage
+   is -webkit-mask-* (Chromium 63) with unprefixed lines for newer engines.
+
+   ASCII only in comments (project convention - encoding bugs history).
+   ========================================================================== */
+
+/* ==========================================================================
+   1. TOKEN LAYER - dark base (the default mode under the season)
+   Redeclared on BOTH the html carrier and body: aurora.css declares its
+   dark set on body.theme-dark and its light set on body.theme-light, and a
+   declaration on the element itself beats anything inherited, so an
+   html-only block would lose below body.
+   ========================================================================== */
+
+html[data-season='christmas'],
+html[data-season='christmas'] body {
+  /* ---- Canvas & surfaces (deep evergreen night) ---- */
+  --bg-deep: #071009;
+  --bg-base: #0b1f14;
+  --bg-surface: #102a1c;
+  --bg-card: #143223;
+  --bg-elevated: #1b3d2b;
+  --bg-glass: rgba(11, 31, 20, 0.78);
+  --bg-glass-strong: rgba(6, 13, 9, 0.94);
+
+  /* ---- Hairlines ---- */
+  --border-subtle: rgba(236, 248, 240, 0.09);
+  --border-strong: rgba(236, 248, 240, 0.18);
+  --border-glow: rgba(212, 33, 72, 0.45);
+  --edge-light: inset 0 1px 0 rgba(244, 248, 245, 0.07);
+
+  /* ---- Signature: cranberry (primary actions only, per DESIGN_SPEC) ---- */
+  /* Every gradient stop below keeps white text above WCAG AA 4.5:1
+     (lightest stop #d81f47 = 4.99:1). Gold never sits under white text. */
+  --primary: #c9153d;
+  --primary-hover: #da2b52;
+  --primary-gradient: linear-gradient(135deg, #d81f47 0%, #b01038 55%, #8f0b30 100%);
+  --primary-glow: rgba(212, 33, 72, 0.30);
+  --primary-glow-strong: rgba(212, 33, 72, 0.55);
+  --accent-gold: #f2c14e;   /* 11.5:1 on the canvas - ok for text */
+  --accent-amber: #f0a83e;  /* 9.5:1 on the canvas */
+  --accent-red: #d42148;    /* 3.4:1 - NEVER body text on evergreen */
+  --accent-cyan: #9adce8;
+  --accent-violet: #9f8df2;
+  --moviebox-gradient: linear-gradient(135deg, #d42148 0%, #8f0b30 55%, #f2c14e 100%);
+
+  /* ---- Type (snow-white family; every pair clears AA, see handoff) ---- */
+  --text-main: #f4f8f5;  /* 18.0:1 on --bg-deep */
+  --text-muted: #b9cec0; /* 11.6:1 on --bg-deep */
+  --text-dim: #8fa697;   /*  7.4:1 on --bg-deep, 4.6:1 on --bg-elevated */
+
+  /* ---- Radii: softer holiday roundness ---- */
+  --radius-xl: 28px;
+  --radius-lg: 22px;
+  --radius-md: 16px;
+  --radius-sm: 12px;
+
+  /* ---- Elevation (evergreen-black shadows, cranberry glow) ---- */
+  --shadow-card: 0 1px 2px rgba(1, 8, 4, 0.5), 0 10px 30px rgba(1, 8, 4, 0.42);
+  --shadow-raised: 0 2px 6px rgba(1, 8, 4, 0.55), 0 18px 46px rgba(1, 8, 4, 0.52);
+  --shadow-glow: 0 10px 40px rgba(212, 33, 72, 0.26);
+  --shadow-modal: 0 30px 90px rgba(2, 10, 5, 0.92);
+
+  /* ---- premium.css token set, re-tinted (keeps premium's layout rules) ---- */
+  --pm-bg-0: #071009;
+  --pm-bg-1: #0a1a11;
+  --pm-bg-2: #0f2a1c;
+  --pm-ink: #f4f8f5;
+  --pm-ink-dim: rgba(244, 248, 245, 0.64);
+  --pm-ink-faint: rgba(244, 248, 245, 0.58);
+  --pm-ink-solid: #ffffff;
+  --pm-on-accent: #ffffff;
+  --pm-accent: #d42148;
+  --pm-accent-soft: rgba(212, 33, 72, 0.17);
+  --pm-amber: #f0a83e;
+  --pm-gold: #f2c14e;
+  --pm-line: rgba(236, 248, 240, 0.08);
+  --pm-line-strong: rgba(236, 248, 240, 0.17);
+  --pm-glass: rgba(10, 26, 17, 0.74);
+  --pm-glass-soft: rgba(236, 248, 240, 0.05);
+  --pm-shadow-lift: 0 24px 48px -20px rgba(1, 8, 4, 0.88), 0 2px 8px rgba(1, 8, 4, 0.55);
+  --pm-shadow-glow: 0 10px 34px -8px rgba(212, 33, 72, 0.48);
+  --pm-radius-xl: 28px;
+  --pm-radius-lg: 22px;
+  --pm-radius-md: 16px;
+  --pm-radius-sm: 12px;
+
+  /* ---- Season-internal: snow ink (mask color, flips per mode) ---- */
+  --xmas-snow-far: rgba(244, 248, 245, 0.50);
+  --xmas-snow-near: rgba(244, 248, 245, 0.72);
+}
+
+/* ==========================================================================
+   2. TOKEN LAYER - light frost variant
+   The user's light mode (data-theme='light', owned by App.jsx) stays a
+   distinct axis: under christmas it becomes "frost" - snow-white surfaces,
+   same festive accents. Property list mirrors the dark block exactly so no
+   dark value can leak through (premium.css also re-declares its light set
+   on html[data-theme='light'], which this block out-ranks).
+   ========================================================================== */
+
+html[data-season='christmas'][data-theme='light'],
+html[data-season='christmas'][data-theme='light'] body {
+  --bg-deep: #eef2ee;
+  --bg-base: #f7faf7;
+  --bg-surface: #e9f0ea;
+  --bg-card: #fbfdfb;
+  --bg-elevated: #e2ebe4;
+  --bg-glass: rgba(247, 250, 247, 0.86);
+  --bg-glass-strong: rgba(247, 250, 247, 0.96);
+
+  --border-subtle: rgba(18, 33, 23, 0.12);
+  --border-strong: rgba(18, 33, 23, 0.22);
+  --border-glow: rgba(176, 16, 56, 0.35);
+  --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --primary: #b01038;
+  --primary-hover: #c11540;
+  --primary-gradient: linear-gradient(135deg, #c11540 0%, #a51230 55%, #8f0b28 100%);
+  --primary-glow: rgba(176, 16, 56, 0.22);
+  --primary-glow-strong: rgba(176, 16, 56, 0.45);
+  --accent-gold: #8f5f06;   /* 5.3:1 on frost - AA for text */
+  --accent-amber: #b45309;  /* 4.8:1 on frost */
+  --accent-red: #b01038;    /* 6.7:1 on frost */
+  --accent-cyan: #0f7f95;
+  --accent-violet: #6d3ad1;
+  --moviebox-gradient: linear-gradient(135deg, #b01038 0%, #8f0b28 55%, #8f5f06 100%);
+
+  --text-main: #122117;  /* 15.9:1 on frost paper */
+  --text-muted: #3f5146; /*  8.1:1 */
+  --text-dim: #52645a;   /*  6.0:1 */
+
+  --shadow-card: 0 1px 2px rgba(20, 40, 28, 0.06), 0 8px 24px rgba(20, 40, 28, 0.07);
+  --shadow-raised: 0 2px 8px rgba(20, 40, 28, 0.08), 0 20px 44px rgba(20, 40, 28, 0.12);
+  --shadow-glow: 0 10px 34px rgba(176, 16, 56, 0.16);
+  --shadow-modal: 0 24px 64px rgba(20, 40, 28, 0.22);
+
+  --pm-bg-0: #eef2ee;
+  --pm-bg-1: #f7faf7;
+  --pm-bg-2: #e2ebe4;
+  --pm-ink: #122117;
+  --pm-ink-dim: rgba(18, 33, 23, 0.68);
+  --pm-ink-faint: rgba(18, 33, 23, 0.64);
+  --pm-ink-solid: #122117;
+  --pm-on-accent: #ffffff;
+  --pm-accent: #b01038;
+  --pm-accent-soft: rgba(176, 16, 56, 0.10);
+  --pm-amber: #b45309;
+  --pm-gold: #8f5f06;
+  --pm-line: rgba(18, 33, 23, 0.10);
+  --pm-line-strong: rgba(18, 33, 23, 0.20);
+  --pm-glass: rgba(247, 250, 247, 0.82);
+  --pm-glass-soft: rgba(18, 33, 23, 0.045);
+  --pm-shadow-lift: 0 24px 48px -24px rgba(20, 40, 28, 0.22), 0 2px 8px rgba(20, 40, 28, 0.06);
+  --pm-shadow-glow: 0 10px 34px -10px rgba(176, 16, 56, 0.28);
+
+  --xmas-snow-far: rgba(126, 151, 140, 0.38);
+  --xmas-snow-near: rgba(112, 138, 126, 0.50);
+}
+
+/* ==========================================================================
+   3. CANVAS - evergreen night with texture and vignette
+   Stack order here matters: the visible canvas today is the html element
+   (premium.css paints html with !important and covers body), so the season
+   moves the canvas to html and makes body + .cine-platform-root see-through.
+   That lets the snow layers (z-index -1, section 4) paint ABOVE the canvas
+   but BELOW all content - flakes never touch a measured glyph (ERR-26).
+   ========================================================================== */
+
+html[data-season='christmas'] {
+  background-color: #071009 !important;
+  background-image:
+    radial-gradient(1200px 700px at 85% -10%, rgba(212, 33, 72, 0.10), transparent 60%),
+    radial-gradient(1000px 600px at -10% 8%, rgba(31, 92, 51, 0.35), transparent 55%),
+    radial-gradient(900px 800px at 50% 120%, rgba(242, 193, 78, 0.06), transparent 60%),
+    url('../theme-art/canvas-texture.svg'),
+    radial-gradient(140% 110% at 50% 42%, transparent 52%, rgba(2, 10, 5, 0.6) 100%) !important;
+  background-repeat: no-repeat, no-repeat, no-repeat, repeat, no-repeat !important;
+  background-attachment: fixed !important;
+}
+
+html[data-season='christmas'] body {
+  background: none !important;
+}
+
+html[data-season='christmas'] .cine-platform-root {
+  background-color: transparent;
+}
+
+/* Atmosphere wash (the fixed ::before premium/aurora already draw): re-tinted
+   cranberry + candle + evergreen instead of ember + violet + cyan. */
+html[data-season='christmas'] .cine-platform-root::before {
+  background-image:
+    radial-gradient(58% 42% at 12% -6%, rgba(212, 33, 72, 0.12) 0%, transparent 62%),
+    radial-gradient(52% 38% at 88% 2%, rgba(242, 193, 78, 0.09) 0%, transparent 60%),
+    radial-gradient(46% 34% at 50% 100%, rgba(31, 92, 51, 0.16) 0%, transparent 65%);
+  opacity: 1;
+}
+
+/* Frost canvas for the light variant: clean paper, gold/cranberry washes,
+   no dark vignette (kept bright and airy). */
+html[data-season='christmas'][data-theme='light'] {
+  background-color: #eef2ee !important;
+  background-image:
+    radial-gradient(1200px 700px at 85% -10%, rgba(176, 16, 56, 0.07), transparent 60%),
+    radial-gradient(1000px 600px at -10% 8%, rgba(31, 92, 51, 0.10), transparent 55%),
+    radial-gradient(900px 800px at 50% 120%, rgba(140, 95, 8, 0.05), transparent 60%),
+    radial-gradient(140% 110% at 50% 42%, transparent 55%, rgba(198, 212, 200, 0.5) 100%) !important;
+  background-repeat: no-repeat !important;
+  background-attachment: fixed !important;
+}
+
+/* ==========================================================================
+   4. SNOWFALL - CSS-only, compositor-only, app-shell only
+   Two fixed parallax layers on the main viewport (.cine-main-viewport).
+   The player overlay (.pro-player-root) is a SIBLING of this container, so
+   snow never renders inside or on the playback surface; fullscreen playback
+   occludes both layers completely (opaque, z-index 1000).
+   Loop math: each layer is oversized by exactly one tile height beyond the
+   viewport on both sides and animates by exactly one tile per cycle, so the
+   loop is seamless. transform/opacity only - the 60fps mandate is binding.
+   Flakes are mask-image shapes; the ink comes from --xmas-snow-* so the
+   light mode gets icy sage flakes on frost instead of invisible white.
+   ========================================================================== */
+
+html[data-season='christmas'] .cine-main-viewport::before {
+  content: '';
+  position: fixed;
+  top: -260px;
+  right: -60px;
+  bottom: auto;
+  left: -60px;
+  height: calc(100vh + 520px);
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--xmas-snow-far);
+  -webkit-mask-image: url('../theme-art/snow-far.svg');
+  mask-image: url('../theme-art/snow-far.svg');
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-size: 260px 260px;
+  mask-size: 260px 260px;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
+  will-change: transform;
+  animation: xmas-snow-far 130s linear infinite;
+}
+
+html[data-season='christmas'] .cine-main-viewport::after {
+  content: '';
+  position: fixed;
+  top: -300px;
+  right: -60px;
+  bottom: auto;
+  left: -60px;
+  height: calc(100vh + 600px);
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--xmas-snow-near);
+  -webkit-mask-image: url('../theme-art/snow-near.svg');
+  mask-image: url('../theme-art/snow-near.svg');
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-size: 300px 300px;
+  mask-size: 300px 300px;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
+  will-change: transform;
+  animation: xmas-snow-near 78s linear infinite;
+}
+
+/* Constant fall speed, one gentle sideways sway per cycle (a wind gust). */
+@keyframes xmas-snow-far {
+  0%   { transform: translate3d(0, 0, 0); }
+  50%  { transform: translate3d(16px, 130px, 0); }
+  100% { transform: translate3d(0, 260px, 0); }
+}
+
+@keyframes xmas-snow-near {
+  0%   { transform: translate3d(0, 0, 0); }
+  50%  { transform: translate3d(-22px, 150px, 0); }
+  100% { transform: translate3d(0, 300px, 0); }
+}
+
+/* ==========================================================================
+   5. NAVBAR - festive glass, gold hairline, cranberry active pill
+   ========================================================================== */
+
+html[data-season='christmas'] .vf-nav {
+  background: linear-gradient(to bottom, rgba(7, 16, 9, 0.92) 0%, rgba(7, 16, 9, 0) 100%);
+}
+
+html[data-season='christmas'] .vf-nav.is-scrolled {
+  background: rgba(8, 20, 12, 0.95);
+  border-bottom-color: rgba(242, 193, 78, 0.22);
+}
+
+html[data-season='christmas'] .vf-nav-inner {
+  background: linear-gradient(180deg, rgba(9, 26, 16, 0.95), rgba(9, 26, 16, 0.84)) !important;
+  border-bottom: 1px solid rgba(242, 193, 78, 0.18) !important;
+}
+
+html[data-season='christmas'] .vf-nav-links button[class*="active"],
+html[data-season='christmas'] .vf-nav-link.is-active {
+  background: linear-gradient(135deg, rgba(212, 33, 72, 0.26), rgba(242, 193, 78, 0.13)) !important;
+  box-shadow: inset 0 0 0 1px rgba(212, 33, 72, 0.38) !important;
+  color: #ffffff !important;
+}
+
+html[data-season='christmas'] .vf-nav-count {
+  color: #ffffff;
+}
+
+html[data-season='christmas'] .vf-nav-search:hover {
+  box-shadow: 0 0 0 3px rgba(242, 193, 78, 0.12);
+}
+
+/* Icon toggles (theme toggle + rescan): gold hover ring. */
+html[data-season='christmas'] .vf-nav-icon:hover {
+  border-color: rgba(242, 193, 78, 0.5);
+  color: #f2c14e;
+  background: rgba(242, 193, 78, 0.08);
+}
+
+html[data-season='christmas'] .vf-nav-update-btn {
+  background: linear-gradient(135deg, #d42148 0%, #b01038 100%) !important;
+  box-shadow: 0 10px 34px -8px rgba(212, 33, 72, 0.55), inset 0 1px 0 rgba(242, 193, 78, 0.35) !important;
+}
+
+/* Brand: wordmark halves recolor via the token layer (MOVIE -> snow ink,
+   FLIX -> cranberry-to-candle gradient). The SVG mark keeps its shape and
+   recolors via CSS only (gold on evergreen 11.5:1; bronze on frost 5.3:1). */
+html[data-season='christmas'] .vf-brand .mf-logo-svg path,
+html[data-season='christmas'] .vf-splash .mf-logo-svg path {
+  fill: #f2c14e;
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-brand .mf-logo-svg path,
+html[data-season='christmas'][data-theme='light'] .vf-splash .mf-logo-svg path {
+  fill: #8f5f06;
+}
+
+/* Light navbar: frost glass (premium's own light rule paints white glass -
+   this only re-ages the scrolled state and the gold hairline). */
+html[data-season='christmas'][data-theme='light'] .vf-nav-inner {
+  background: linear-gradient(180deg, rgba(247, 250, 247, 0.95), rgba(247, 250, 247, 0.86)) !important;
+  border-bottom-color: rgba(140, 95, 8, 0.24) !important;
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-nav {
+  background: linear-gradient(to bottom, rgba(247, 250, 247, 0.92) 0%, rgba(247, 250, 247, 0) 100%);
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-nav.is-scrolled {
+  background: rgba(247, 250, 247, 0.95);
+  border-bottom-color: rgba(140, 95, 8, 0.22);
+}
+
+/* ==========================================================================
+   6. HERO - holly corners, evergreen scrims, warm gold ambience
+   .home-hero has no pseudo-elements today (home.css/premium.css), so the
+   corners are additive. Corners sit above media+scrim (z-index 2) and away
+   from the bottom-anchored copy, so no text is ever overlapped.
+   ========================================================================== */
+
+html[data-season='christmas'] .home-hero::before,
+html[data-season='christmas'] .home-hero::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 96px;
+  height: 96px;
+  z-index: 2;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-position: left top;
+  background-size: contain;
+  opacity: 0.92;
+}
+
+html[data-season='christmas'] .home-hero::before {
+  left: 0;
+  background-image: url('../theme-art/holly-corner.svg');
+}
+
+html[data-season='christmas'] .home-hero::after {
+  right: 0;
+  background-image: url('../theme-art/holly-corner.svg');
+  transform: scaleX(-1);
+}
+
+@media (max-width: 767px) {
+  html[data-season='christmas'] .home-hero::before,
+  html[data-season='christmas'] .home-hero::after {
+    width: 64px;
+    height: 64px;
+  }
+}
+
+/* Scrims keep premium's validated opacity curve, tinted evergreen. */
+html[data-season='christmas'] .home-hero__scrim--bottom {
+  background: linear-gradient(180deg, transparent 0%, rgba(5, 16, 9, 0.55) 55%, #071009 100%) !important;
+}
+
+html[data-season='christmas'] .home-hero__scrim--top {
+  background: linear-gradient(180deg, rgba(5, 16, 9, 0.85) 0%, transparent 40%) !important;
+}
+
+/* Gold headline accent: the fill stays premium's proven plain white (ERR-24
+   history - no gradient text here); gold joins as a soft candle halo behind
+   the glyphs. White on the darkened art keeps > 5:1 even under the halo. */
+html[data-season='christmas'] .home-hero__title {
+  text-shadow: 0 8px 40px rgba(0, 0, 0, 0.75), 0 2px 10px rgba(0, 0, 0, 0.55),
+    0 0 28px rgba(242, 193, 78, 0.16);
+}
+
+html[data-season='christmas'] .home-hero__rating {
+  border-color: rgba(242, 193, 78, 0.5) !important;
+}
+
+html[data-season='christmas'] .home-hero__poster-card {
+  box-shadow: var(--pm-shadow-lift), 0 0 0 1px rgba(242, 193, 78, 0.30) !important;
+}
+
+html[data-season='christmas'] .home-hero__poster-card:hover {
+  box-shadow: var(--pm-shadow-lift), 0 0 0 1px rgba(242, 193, 78, 0.5), 0 0 60px -10px rgba(212, 33, 72, 0.5) !important;
+}
+
+/* The hero (and the genre/language tiles) are "dark islands" in the light
+   theme - premium pins them near-black. Under christmas they stay evergreen
+   night in BOTH modes, so holly corners and gold copy read on frost too.
+   The player island is intentionally NOT in this list. */
+html[data-season='christmas'][data-theme='light'] :is(.home-hero, .universe-tile-card, .lang-hub-card) {
+  --bg-deep: #071009;
+  --bg-base: #0b1f14;
+  --bg-surface: #102a1c;
+  --bg-card: #143223;
+  --bg-elevated: #1b3d2b;
+  --pm-bg-0: #071009;
+  --pm-bg-1: #0a1a11;
+  --pm-bg-2: #0f2a1c;
+  --pm-ink: #f4f8f5;
+  --pm-ink-dim: rgba(244, 248, 245, 0.64);
+  --pm-ink-faint: rgba(244, 248, 245, 0.58);
+  --pm-ink-solid: #ffffff;
+  --pm-accent: #d42148;
+  --pm-accent-soft: rgba(212, 33, 72, 0.17);
+  --pm-amber: #f0a83e;
+  --pm-gold: #f2c14e;
+  --pm-line: rgba(236, 248, 240, 0.08);
+  --pm-line-strong: rgba(236, 248, 240, 0.17);
+  --pm-glass: rgba(10, 26, 17, 0.74);
+  --pm-glass-soft: rgba(244, 248, 245, 0.07);
+}
+
+html[data-season='christmas'][data-theme='light'] .home-hero {
+  background-color: #0b1f14;
+}
+
+/* ==========================================================================
+   7. RAILS - wreath rail marker, candy-stripe tinsel, gift dividers
+   The wreath reuses the 26px eyebrow padding premium.css already reserves
+   for its accent dash (same box, festive artwork - zero layout shift).
+   ========================================================================== */
+
+html[data-season='christmas'] .home-shelf__head {
+  position: relative;
+}
+
+/* Tinsel: a 2px cranberry/gold candy stripe under the shelf head. */
+html[data-season='christmas'] .home-shelf__head::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 2px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg,
+    rgba(212, 33, 72, 0.85) 0 12px,
+    rgba(242, 193, 78, 0.85) 12px 24px);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Wreath marker replaces premium's 18x2 accent dash before the eyebrow. */
+html[data-season='christmas'] .home-shelf__eyebrow::before {
+  background: url('../theme-art/wreath-marker.svg') no-repeat center / contain;
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Directory section heads: repeating gift-box divider. */
+html[data-season='christmas'] .vf-section-head {
+  position: relative;
+}
+
+html[data-season='christmas'] .vf-section-head::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 12px;
+  background-image: url('../theme-art/gift-divider.svg');
+  background-repeat: repeat-x;
+  background-position: left center;
+  background-size: auto 12px;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+/* Frost variant: deepen the stripes so they stay visible on paper. */
+html[data-season='christmas'][data-theme='light'] .home-shelf__head::after {
+  background: repeating-linear-gradient(90deg,
+    rgba(176, 16, 56, 0.75) 0 12px,
+    rgba(140, 95, 8, 0.75) 12px 24px);
+}
+
+/* ==========================================================================
+   8. POSTER CARDS - evergreen bodies, soft frost ring, gold hover glow
+   ========================================================================== */
+
+html[data-season='christmas'] :is(.cine-card, .moviebox-card, .series-card, .cat-card, .continue-card, .movie-list-item) {
+  background: linear-gradient(180deg, rgba(17, 42, 28, 0.92), rgba(10, 26, 16, 0.96)) !important;
+  box-shadow: 0 2px 10px rgba(1, 8, 4, 0.5), 0 0 0 1px rgba(214, 240, 228, 0.14) !important;
+}
+
+html[data-season='christmas'] :is(.cine-card, .moviebox-card, .series-card, .cat-card, .continue-card, .movie-list-item):hover {
+  box-shadow: var(--pm-shadow-lift), 0 0 0 1px rgba(242, 193, 78, 0.42),
+    0 0 44px -14px rgba(212, 33, 72, 0.45) !important;
+}
+
+html[data-season='christmas'][data-theme='light'] :is(.cine-card, .moviebox-card, .series-card, .cat-card, .continue-card, .movie-list-item) {
+  background: linear-gradient(180deg, #fbfdfb, #f0f5f0) !important;
+  box-shadow: 0 2px 10px rgba(20, 40, 28, 0.08), 0 0 0 1px rgba(140, 95, 8, 0.22) !important;
+}
+
+html[data-season='christmas'][data-theme='light'] :is(.cine-card, .moviebox-card, .series-card, .cat-card, .continue-card, .movie-list-item):hover {
+  box-shadow: var(--pm-shadow-lift), 0 0 0 1px rgba(176, 16, 56, 0.35),
+    0 0 44px -14px rgba(176, 16, 56, 0.35) !important;
+}
+
+/* Dead-link poster fallback: evergreen instead of indigo, cranberry icon. */
+html[data-season='christmas'] .vf-poster-fallback {
+  background: linear-gradient(145deg, #12301f 0%, #081510 100%);
+  border-color: rgba(236, 248, 240, 0.08);
+}
+
+html[data-season='christmas'] .vf-poster-fallback-icon {
+  color: #d42148;
+}
+
+html[data-season='christmas'] .vf-poster-fallback-title {
+  color: #b9cec0;
+}
+
+/* ==========================================================================
+   9. BUTTONS + CHIPS - cranberry primary, gold-lit glass secondary
+   ========================================================================== */
+
+html[data-season='christmas'] .vf-btn.primary,
+html[data-season='christmas'] .hero-btn-primary {
+  background: linear-gradient(135deg, #d81f47 0%, #b01038 55%, #8f0b30 100%) !important;
+  box-shadow: 0 12px 34px -10px rgba(180, 16, 56, 0.65), inset 0 1px 0 rgba(242, 193, 78, 0.30) !important;
+  color: #ffffff !important;
+}
+
+html[data-season='christmas'] .vf-btn.primary:hover,
+html[data-season='christmas'] .hero-btn-primary:hover {
+  box-shadow: 0 18px 44px -12px rgba(180, 16, 56, 0.8), inset 0 1px 0 rgba(242, 193, 78, 0.42) !important;
+}
+
+html[data-season='christmas'] .hero-btn-secondary,
+html[data-season='christmas'] .vf-btn.secondary {
+  background: rgba(9, 26, 16, 0.72) !important;
+  border-color: rgba(242, 193, 78, 0.38) !important;
+  color: #f4f8f5 !important;
+}
+
+html[data-season='christmas'] .hero-btn-secondary:hover {
+  background: rgba(9, 26, 16, 0.88) !important;
+}
+
+/* Accent chip flips to white ink: the cranberry gradient's lightest stop is
+   4.99:1 with white (aurora's dark ink on it measured far below AA). */
+html[data-season='christmas'] .vf-chip.accent {
+  color: #ffffff;
+}
+
+/* Gold chip: bright gold body, near-black ink (8.2:1 at the darkest stop). */
+html[data-season='christmas'] .vf-chip.gold {
+  background: linear-gradient(135deg, #f6c96b, #e8a23c);
+  color: #241503;
+}
+
+/* Frost variant: deeper cranberry stops (6.1:1 with white at the lightest). */
+html[data-season='christmas'][data-theme='light'] .vf-btn.primary,
+html[data-season='christmas'][data-theme='light'] .hero-btn-primary {
+  background: linear-gradient(135deg, #c11540 0%, #a51230 55%, #8f0b28 100%) !important;
+}
+
+html[data-season='christmas'][data-theme='light'] .hero-btn-secondary,
+html[data-season='christmas'][data-theme='light'] .vf-btn.secondary {
+  background: rgba(247, 250, 247, 0.9) !important;
+  border-color: rgba(140, 95, 8, 0.4) !important;
+  color: #122117 !important;
+}
+
+html[data-season='christmas'][data-theme='light'] .hero-btn-secondary:hover {
+  background: #ffffff !important;
+}
+
+/* ==========================================================================
+   10. BOTTOM NAV (mobile dock) - evergreen glass, gold active state
+   ========================================================================== */
+
+html[data-season='christmas'] :is(.vf-dock, [class*="bottom-nav"], [class*="dock"]) {
+  background: linear-gradient(180deg, rgba(9, 26, 16, 0.92), rgba(6, 15, 9, 0.97)) !important;
+  border-top-color: rgba(242, 193, 78, 0.20) !important;
+}
+
+html[data-season='christmas'] .vf-dock::before {
+  background: linear-gradient(to top, rgba(9, 26, 16, 0.92), transparent);
+}
+
+html[data-season='christmas'] .vf-dock-item {
+  color: #8fa697;
+}
+
+html[data-season='christmas'] .vf-dock-label {
+  color: #8fa697;
+}
+
+html[data-season='christmas'] .vf-dock-item.is-active,
+html[data-season='christmas'] .vf-dock-item.is-active .vf-dock-icon,
+html[data-season='christmas'] .vf-dock-item.is-active .vf-dock-label {
+  color: #f2c14e !important;
+}
+
+html[data-season='christmas'] .vf-dock-item.is-active .vf-dock-icon {
+  filter: drop-shadow(0 2px 10px rgba(242, 193, 78, 0.35));
+}
+
+html[data-season='christmas'] .vf-dock-item.is-active::after {
+  background: linear-gradient(90deg, #d42148, #f2c14e);
+  box-shadow: 0 0 10px rgba(212, 33, 72, 0.75);
+}
+
+/* Frost dock. */
+html[data-season='christmas'][data-theme='light'] :is(.vf-dock, [class*="bottom-nav"], [class*="dock"]) {
+  background: linear-gradient(180deg, rgba(247, 250, 247, 0.94), rgba(238, 242, 238, 0.98)) !important;
+  border-top-color: rgba(140, 95, 8, 0.25) !important;
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-dock::before {
+  background: linear-gradient(to top, rgba(247, 250, 247, 0.94), transparent);
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-dock-item {
+  color: #52645a;
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-dock-label {
+  color: #52645a;
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-dock-item.is-active,
+html[data-season='christmas'][data-theme='light'] .vf-dock-item.is-active .vf-dock-icon,
+html[data-season='christmas'][data-theme='light'] .vf-dock-item.is-active .vf-dock-label {
+  color: #b01038 !important;
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-dock-item.is-active .vf-dock-icon {
+  filter: drop-shadow(0 2px 10px rgba(176, 16, 56, 0.3));
+}
+
+html[data-season='christmas'][data-theme='light'] .vf-dock-item.is-active::after {
+  background: linear-gradient(90deg, #b01038, #8f5f06);
+  box-shadow: 0 0 10px rgba(176, 16, 56, 0.55);
+}
+
+/* ==========================================================================
+   11. EMPTY + LOADING STATES - snow-flake spinners, hanging ornaments
+   CSS-only: masks + background-color + the existing rotate keyframes.
+   ========================================================================== */
+
+html[data-season='christmas'] .vf-splash {
+  position: relative;
+}
+
+/* Hanging baubles beside the first-load splash. */
+html[data-season='christmas'] .vf-splash::before,
+html[data-season='christmas'] .vf-splash::after {
+  content: '';
+  position: absolute;
+  top: 12%;
+  width: 28px;
+  height: 36px;
+  background-image: url('../theme-art/ornament.svg');
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+html[data-season='christmas'] .vf-splash::before {
+  left: calc(50% - 230px);
+}
+
+html[data-season='christmas'] .vf-splash::after {
+  left: calc(50% + 202px);
+}
+
+@media (max-width: 600px) {
+  html[data-season='christmas'] .vf-splash::before,
+  html[data-season='christmas'] .vf-splash::after {
+    display: none;
+  }
+}
+
+/* Slow snowflake halo behind the pulsing splash mark (z-index -1 keeps it
+   behind the logo; the mark itself still breathes via shell.css). */
+html[data-season='christmas'] .vf-splash-mark {
+  position: relative;
+}
+
+html[data-season='christmas'] .vf-splash-mark::after {
+  content: '';
+  position: absolute;
+  top: -16px;
+  right: -16px;
+  bottom: -16px;
+  left: -16px;
+  z-index: -1;
+  background-color: #f2c14e;
+  -webkit-mask-image: url('../theme-art/snow-spin.svg');
+  mask-image: url('../theme-art/snow-spin.svg');
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  opacity: 0.45;
+  animation: xmas-flake-orbit 7s linear infinite;
+}
+
+@keyframes xmas-flake-orbit {
+  to { transform: rotate(360deg); }
+}
+
+/* Gold hairline track for the splash bar (its fill is the cranberry
+   --primary-gradient, recolored by the token layer). */
+html[data-season='christmas'] .vf-splash-bar {
+  background: rgba(242, 193, 78, 0.14);
+}
+
+/* Episodes loader: the border ring becomes a rotating gold snowflake.
+   The base .9s rotate animation from App.css is kept as-is. */
+html[data-season='christmas'] .online-episodes-loading .loading-spinner {
+  border: 3px solid transparent;
+  background-color: #f2c14e;
+  -webkit-mask-image: url('../theme-art/snow-spin.svg');
+  mask-image: url('../theme-art/snow-spin.svg');
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+/* Empty state: gold dashed frame + a bauble in the corner (background art,
+   zero layout shift). */
+html[data-season='christmas'] .all-movies-empty {
+  border-color: rgba(242, 193, 78, 0.35);
+  background-image: url('../theme-art/ornament.svg');
+  background-repeat: no-repeat;
+  background-position: right 14px top 12px;
+  background-size: 26px;
+}
+
+html[data-season='christmas'][data-theme='light'] .all-movies-empty {
+  border-color: rgba(140, 95, 8, 0.3);
+}
+
+/* ==========================================================================
+   12. SCROLLBARS + SELECTION
+   ========================================================================== */
+
+html[data-season='christmas'] * {
+  scrollbar-color: rgba(242, 193, 78, 0.42) transparent;
+}
+
+html[data-season='christmas'] *::-webkit-scrollbar-thumb {
+  background: rgba(242, 193, 78, 0.3);
+}
+
+html[data-season='christmas'] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(242, 193, 78, 0.5);
+}
+
+html[data-season='christmas'][data-theme='light'] * {
+  scrollbar-color: rgba(140, 95, 8, 0.5) transparent;
+}
+
+html[data-season='christmas'][data-theme='light'] *::-webkit-scrollbar-thumb {
+  background: rgba(140, 95, 8, 0.38);
+}
+
+html[data-season='christmas'][data-theme='light'] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 95, 8, 0.55);
+}
+
+/* ==========================================================================
+   13. FOCUS - TV legibility on evergreen (gold ring) and frost (bronze)
+   premium.css paints the global ring ember-red and the tv-mode ring amber
+   via var(--pm-amber) (recolored by the token layer); these explicit rules
+   pin the color deterministically. outline-color only, so premium's 3px
+   tv-mode geometry is preserved.
+   ========================================================================== */
+
+html[data-season='christmas'] :focus-visible {
+  outline: 2px solid #f2c14e;
+  outline-offset: 2px;
+}
+
+html[data-season='christmas'].tv-mode :is(a, button, [role="button"], [tabindex],
+  .cat-card, .cine-card, .moviebox-card, .series-card, .continue-card,
+  .sr-item, .lang-hub-card, .vf-nav-link, .cat-chip-btn, .cat-menu-item):focus,
+html[data-season='christmas'].tv-mode :focus-visible {
+  outline-color: #f2c14e !important;
+}
+
+html[data-season='christmas'][data-theme='light'] :focus-visible {
+  outline: 2px solid #8f5f06;
+  outline-offset: 2px;
+}
+
+html[data-season='christmas'][data-theme='light'].tv-mode :is(a, button, [role="button"], [tabindex],
+  .cat-card, .cine-card, .moviebox-card, .series-card, .continue-card,
+  .sr-item, .lang-hub-card, .vf-nav-link, .cat-chip-btn, .cat-menu-item):focus,
+html[data-season='christmas'][data-theme='light'].tv-mode :focus-visible {
+  outline-color: #8f5f06 !important;
+}
+
+/* ==========================================================================
+   14. PRE-REACT BOOT SPLASH (index.html classes)
+   The intro is styled inline in index.html with no !important; these rules
+   take effect when the engine sets the attribute before the splash ends
+   (Android/TV intro window; the website removes the intro pre-paint).
+   The mark's shape is untouched - fill only, gold on evergreen night.
+   ========================================================================== */
+
+html[data-season='christmas'] #mf-intro {
+  background: #04120b;
+}
+
+html[data-season='christmas'] .mf-lamp {
+  background: radial-gradient(circle, rgba(242, 193, 78, 0.22) 0%, rgba(201, 21, 61, 0.10) 42%, transparent 68%);
+}
+
+html[data-season='christmas'] .mf-word {
+  color: #f4f8f5;
+}
+
+html[data-season='christmas'] .mf-hairline {
+  background: linear-gradient(90deg, transparent, rgba(242, 193, 78, 0.9), transparent);
+}
+
+html[data-season='christmas'] .mf-veil {
+  background: #04120b;
+}
+
+html[data-season='christmas'] .mf-markwrap .mf-mark-shape {
+  fill: #f2c14e;
+}
+
+/* ==========================================================================
+   15. EMBER LITERAL MOP-UP
+   premium.css paints a handful of hover/focus accents with literal ember
+   red instead of tokens; the most visible ones join the cranberry family.
+   ========================================================================== */
+
+html[data-season='christmas'] .vf-genre-chip:hover {
+  border-color: rgba(212, 33, 72, 0.5) !important;
+  background: rgba(212, 33, 72, 0.12) !important;
+}
+
+html[data-season='christmas'] .home-shelf__arrow:hover {
+  background: rgba(180, 16, 56, 0.85) !important;
+}
+
+html[data-season='christmas'] .cat-chip-btn.is-active {
+  border-color: rgba(212, 33, 72, 0.55) !important;
+  background: rgba(212, 33, 72, 0.16) !important;
+}
+
+html[data-season='christmas'] .sr-field:focus-within {
+  border-color: rgba(242, 193, 78, 0.55) !important;
+  box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.12) !important;
+}
+
+html[data-season='christmas'] .sr-chip:hover {
+  border-color: rgba(212, 33, 72, 0.5) !important;
+  background: rgba(212, 33, 72, 0.14) !important;
+}
+
+/* Title-page canvas wash + sticky header go evergreen (token-adaptive:
+   the bottom fade uses --pm-bg-0, so frost gets its own paper tone). */
+html[data-season='christmas'] .det-page {
+  background:
+    radial-gradient(900px 500px at 50% 0%, rgba(212, 33, 72, 0.10), transparent 60%),
+    linear-gradient(180deg, transparent 0%, var(--pm-bg-0) 30%) !important;
+}
+
+html[data-season='christmas'] .det-sticky-header {
+  background: linear-gradient(180deg, rgba(7, 18, 10, 0.97), rgba(7, 18, 10, 0.72)) !important;
+  border-bottom-color: rgba(242, 193, 78, 0.16) !important;
+}
+
+html[data-season='christmas'][data-theme='light'] .det-sticky-header {
+  background: linear-gradient(180deg, rgba(247, 250, 247, 0.97), rgba(247, 250, 247, 0.80)) !important;
+  border-bottom-color: rgba(140, 95, 8, 0.22) !important;
+}
+
+/* Menus, search panel, toasts, update card: evergreen glass + gold hairline. */
+html[data-season='christmas'] .cat-menu {
+  background: rgba(8, 20, 12, 0.94) !important;
+  border-color: rgba(236, 248, 240, 0.17) !important;
+}
+
+html[data-season='christmas'] .sr-backdrop {
+  background: rgba(4, 12, 7, 0.72) !important;
+}
+
+html[data-season='christmas'] .sr-panel {
+  background: linear-gradient(180deg, rgba(16, 42, 26, 0.97), rgba(8, 20, 12, 0.97)) !important;
+  border-color: rgba(242, 193, 78, 0.18) !important;
+}
+
+html[data-season='christmas'] [class*="toast"] {
+  background: rgba(10, 26, 17, 0.96) !important;
+  border-color: rgba(242, 193, 78, 0.22) !important;
+}
+
+html[data-season='christmas'] .app-update-card {
+  background: linear-gradient(160deg, rgba(19, 46, 29, 0.98), rgba(9, 24, 14, 0.99)) !important;
+  border-color: rgba(242, 193, 78, 0.22) !important;
+}
+
+/* ==========================================================================
+   16. REDUCED MOTION
+   The global aurora rule already freezes every animation; the snow layers
+   are removed outright (the brief: reduced motion disables it entirely).
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-season='christmas'] .cine-main-viewport::before,
+  html[data-season='christmas'] .cine-main-viewport::after {
+    display: none;
+  }
+}

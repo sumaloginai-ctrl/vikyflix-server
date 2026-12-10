@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="36" viewBox="0 0 28 36">
+  <!-- Christmas theme: bauble ornament for empty states and the first-load
+       splash corners. -->
+  <path d="M14 0v3" stroke="#c9a227" stroke-width="1.6"/>
+  <rect x="10" y="2" width="8" height="4.5" rx="1.6" fill="#c9a227"/>
+  <circle cx="14" cy="20" r="12" fill="#c9153d"/>
+  <path d="M3.2 16q10.8-4.5 21.6 0v2.6q-10.8-4.5-21.6 0z" fill="#f2c14e" opacity="0.92"/>
+  <path d="M3.4 23.5q10.6 3.5 21.2 0v2.2q-10.6 3.5-21.2 0z" fill="#f2c14e" opacity="0.55"/>
+  <circle cx="9.5" cy="15.5" r="3.2" fill="#f4f8f5" opacity="0.22"/>
+</svg>

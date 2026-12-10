@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <!-- Christmas theme: holly sprig for the hero corners. Mirrored via CSS
+       transform for the opposite corner; no layout impact (pseudo-element). -->
+  <path d="M4 34C10 14 26 6 48 4c-6 8-4 14 2 20-12 2-22 8-27 20-4-1-11-3-19-10z" fill="#1d5c33"/>
+  <path d="M12 30C20 18 32 12 44 10" stroke="#2e7d46" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <path d="M6 62c6-12 18-16 32-14-6 6-4 12 2 18-12 0-22 6-26 18-4-8-6-14-8-22z" fill="#175231"/>
+  <path d="M14 58c8-8 18-11 28-11" stroke="#256b3c" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+  <g fill="#c9153d">
+    <circle cx="62" cy="20" r="6.5"/>
+    <circle cx="77" cy="31" r="6"/>
+    <circle cx="68" cy="41" r="6.5"/>
+  </g>
+  <g fill="#e0405f">
+    <circle cx="60" cy="18" r="1.8"/>
+    <circle cx="75" cy="29" r="1.6"/>
+    <circle cx="66" cy="39" r="1.8"/>
+  </g>
+  <path d="M48 4c8-2 16-2 24 2" stroke="#2e7d46" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+</svg>

@@ -10,6 +10,11 @@
     <meta name="theme-color" content="#04050a" />
     <link rel="preload" href="/fonts/sora-400-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/inter-400-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Theme pre-paint (Team DESIGN): stamps this tab's preview or the
+         last-known active theme onto <html> before first paint — no flash of
+         the default look. A file, not inline, for the same CSP reason as
+         intro.js (production script-src is 'self'). -->
+    <script src="/theme-boot.js"></script>
     <link rel="stylesheet" href="/fonts/local-fonts.css" />
     <title>MovieFlix - Your Personal Cinema</title>
     <style>

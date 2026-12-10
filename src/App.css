@@ -922,7 +922,35 @@ html, body {
   min-width: 0;
   transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   content-visibility: auto;
-  contain-intrinsic-size: 104px 170px;
+  /* Layout placeholder for locked (not-yet-painted) cards. The old flat
+     104px 170px was a stale estimate: real rendered portrait cards measure
+     104w→192h, 130w→231h, 160w→276h, 185w→317h (measured 2026-12-11; phone
+     cards with the 2-line title clamp run ~17px taller). A locked card that
+     reserved 170px made every below-fold shelf ~150px too short, so each
+     shelf grew the moment its cards first painted — the page jumped under
+     scroll and mid-state card captions crossed into the next shelf's header
+     (geometry audit: cine-card-title <-> home-shelf__title x6). `auto` keeps
+     each card's last painted size; the px fallback only feeds the
+     never-yet-painted pass. */
+  contain-intrinsic-size: auto 104px auto 192px;
+}
+
+@media (min-width: 480px) {
+  .cine-card {
+    contain-intrinsic-size: auto 130px auto 231px;
+  }
+}
+
+@media (min-width: 768px) {
+  .cine-card {
+    contain-intrinsic-size: auto 160px auto 276px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .cine-card {
+    contain-intrinsic-size: auto 185px auto 317px;
+  }
 }
 
 .cine-card.layout-portrait {

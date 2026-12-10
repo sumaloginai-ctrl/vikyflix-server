@@ -20,6 +20,7 @@ import SeriesDetailsView from './components/SeriesDetailsView';
 import MovieDetailsView from './components/MovieDetailsView';
 import SearchModal from './components/SearchModal';
 import AppUpdateModal from './components/AppUpdateModal';
+import CwSyncModal from './components/CwSyncModal';
 import VikyFlixLogo from './components/VikyFlixLogo';
 import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords, orderGenresForDisplay, pickPrimaryGenre } from './onlineLibrary';
 import { reportFailure, getSupportCode } from './telemetry.js';
@@ -38,13 +39,15 @@ import {
   X,
   Wifi,
   WifiOff,
-  Clapperboard
+  Clapperboard,
+  MonitorSmartphone
 } from 'lucide-react';
 import { API_BASE, getApiBase, IS_NATIVE_APP } from './config';
 import { useTvNavigation, IS_TV } from './tv';
 import { consumeBack, backDepth, onBackDepthChange } from './backNav';
 import { getMediaPoster, formatCleanTitle } from './utils/mediaUtils';
 import { isCompactCatalog, expandCompactCatalog } from './catalogCompact';
+import { startCwSync } from './watchHistory.js';
 import Poster from './components/Poster';
 
 /**
@@ -75,12 +78,13 @@ const HomeSeriesCard = React.memo(function HomeSeriesCard({ show, onOpen, onPlay
   );
 });
 
-function SectionHead({ eyebrow, title, count }) {
+function SectionHead({ eyebrow, title, count, action }) {
   return (
     <div className="vf-section-head">
       <span className="vf-section-eyebrow">{eyebrow}</span>
       <h2 className="vf-section-title">{title}</h2>
       {count != null && <span className="vf-section-count">{count}</span>}
+      {action || null}
     </div>
   );
 }
@@ -479,9 +483,18 @@ export default function App() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  // Continue Watching cross-device sync: sheet flag + a tick that re-runs
+  // the rail builder when the boot pull-merge changed the store.
+  const [isCwSyncOpen, setIsCwSyncOpen] = useState(false);
+  const [cwSyncTick, setCwSyncTick] = useState(0);
   const [selectedMovieForDetails, setSelectedMovieForDetails] = useState(null);
   const [selectedSeriesForDetails, setSelectedSeriesForDetails] = useState(null);
   const [activePlayingMovie, setActivePlayingMovie] = useState(null);
+  // Miniplayer contract with VideoPlayer (dev-player owns the corner-window
+  // UI + gestures; the shell only tracks the flag). Every close and every
+  // new open below resets it, so a stale minimized state never leaks into
+  // the next playback session.
+  const [playerMinimized, setPlayerMinimized] = useState(false);
 
   // Instant scroll-to-top details navigation
   const handleOpenMovieDetails = useCallback((m) => {
@@ -506,21 +519,36 @@ export default function App() {
     } catch (e) {}
   }, []);
 
+  // Continue Watching cross-device sync (pairing code, no accounts): installs
+  // the write watcher and, when a household code is set + enabled, merges the
+  // shared list ONCE on boot. The tick bumps only when the merge changed the
+  // store, re-running the rail builder below so pulled entries appear without
+  // waiting for the next catalog pass.
+  useEffect(() => {
+    startCwSync().then((r) => { if (r && r.changed) setCwSyncTick(Date.now()); }).catch(() => {});
+  }, []);
+
   // ---- Back navigation: one chain for every platform ----
   // Android hardware back, the browser Back button and Back on a TV remote
   // all unwind the same stack: player → update sheet → movie detail → series
   // detail → search → drilled-in view → tab → exit. Until now only Android
   // had this chain; in a browser, Back from a movie simply left the site.
   const runBack = useCallback(() => {
-    if (activePlayingMovie) { setActivePlayingMovie(null); return true; }
+    if (activePlayingMovie) {
+      // Back closes the player — never leave it minimized for the next one.
+      setActivePlayingMovie(null);
+      setPlayerMinimized(false);
+      return true;
+    }
     if (showUpdateModal) { setShowUpdateModal(false); return true; }
+    if (isCwSyncOpen) { setIsCwSyncOpen(false); return true; }
     if (selectedMovieForDetails) { setSelectedMovieForDetails(null); return true; }
     if (selectedSeriesForDetails) { setSelectedSeriesForDetails(null); return true; }
     if (isSearchOpen) { setIsSearchOpen(false); return true; }
     if (consumeBack()) return true;          // a drilled-in view (e.g. a See All grid)
     if (activeTab !== 'home') { setActiveTab('home'); return true; }
     return false;
-  }, [activePlayingMovie, showUpdateModal, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, activeTab]);
+  }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, activeTab]);
 
   useEffect(() => {
     let listenerPromise = null;
@@ -560,6 +588,7 @@ export default function App() {
   useEffect(() => onBackDepthChange(setDrillDepth), []);
   const navDepth =
     (activePlayingMovie ? 1 : 0) + (showUpdateModal ? 1 : 0) +
+    (isCwSyncOpen ? 1 : 0) +
     (selectedMovieForDetails ? 1 : 0) + (selectedSeriesForDetails ? 1 : 0) +
     (isSearchOpen ? 1 : 0) + drillDepth + (activeTab !== 'home' ? 1 : 0);
   const navDepthRef = useRef(navDepth);
@@ -1226,6 +1255,8 @@ function _isExcludedItemImpl(t) {
       show?.source === 'MovieBox' ||
       String(show?.id || '').startsWith('mb_')
     );
+    // New playback session: always start full-screen, never corner-windowed.
+    setPlayerMinimized(false);
     setActivePlayingMovie({
       ...show,
       ...episode,
@@ -1256,6 +1287,8 @@ function _isExcludedItemImpl(t) {
         filename: 'Episode 1'
       }, m);
     } else {
+      // New playback session: always start full-screen, never corner-windowed.
+      setPlayerMinimized(false);
       setActivePlayingMovie(m);
     }
   }, [handlePlayEpisode]);
@@ -1318,7 +1351,7 @@ function _isExcludedItemImpl(t) {
         .sort((a, b) => b.lastWatched - a.lastWatched);
       setContinueWatchingList(items);
     } catch (e) {}
-  }, [unifiedCatalog, decoratedMovies, activePlayingMovie]);
+  }, [unifiedCatalog, decoratedMovies, activePlayingMovie, cwSyncTick]);
 
   const isSeriesItem = useCallback((m) => (
     m._online ? String(m.subjectType) === '2' : Array.isArray(m.seasons) && m.seasons.length > 0
@@ -1770,6 +1803,7 @@ function _isExcludedItemImpl(t) {
                               watchProgress: movie.watchProgress
                             }, movie);
                           } else {
+                            setPlayerMinimized(false);
                             setActivePlayingMovie(movie);
                           }
                         }}
@@ -2184,6 +2218,18 @@ function _isExcludedItemImpl(t) {
               eyebrow="Personal Watchlist"
               title="My List"
               count={`${watchlistMovies.length} saved`}
+              action={(
+                <button
+                  type="button"
+                  className="vf-btn ghost"
+                  onClick={() => setIsCwSyncOpen(true)}
+                  aria-label="Sync Continue Watching across devices"
+                  title="Sync Continue Watching across devices"
+                  style={{ marginLeft: 'auto', width: '44px', padding: 0, flexShrink: 0 }}
+                >
+                  <MonitorSmartphone size={17} />
+                </button>
+              )}
             />
 
             {watchlistMovies.length === 0 ? (
@@ -2246,12 +2292,23 @@ function _isExcludedItemImpl(t) {
         onOpenSeriesDetails={handleOpenSeriesDetails}
       />
 
+      {/* Continue Watching cross-device sync (pairing code, no accounts) */}
+      <CwSyncModal
+        isOpen={isCwSyncOpen}
+        onClose={() => setIsCwSyncOpen(false)}
+      />
+
       {/* Pro Video Player (on-demand bundle — see the lazy import at the top) */}
       {activePlayingMovie && (
         <React.Suspense fallback={<PlayerBoot />}>
           <VideoPlayer
             movie={activePlayingMovie}
-            onClose={() => setActivePlayingMovie(null)}
+            isMinimized={playerMinimized}
+            onMinimizeRequest={(v) => setPlayerMinimized(Boolean(v))}
+            onClose={() => {
+              setPlayerMinimized(false);
+              setActivePlayingMovie(null);
+            }}
           />
         </React.Suspense>
       )}

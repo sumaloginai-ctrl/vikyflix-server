@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Christmas theme: wreath rail marker replacing the eyebrow accent bar
+       on shelf heads (reuses the 26px eyebrow padding premium.css reserves). -->
+  <circle cx="12" cy="12" r="7.6" fill="none" stroke="#1d5c33" stroke-width="4.2"/>
+  <circle cx="12" cy="12" r="7.6" fill="none" stroke="#2e7d46" stroke-width="1.5" stroke-dasharray="3 4.4"/>
+  <path d="M12 18.6l-3.4 2.6 1.5-4zM12 18.6l3.4 2.6-1.5-4z" fill="#c9153d"/>
+  <circle cx="12" cy="17.8" r="1.5" fill="#f2c14e"/>
+</svg>

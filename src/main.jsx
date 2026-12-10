@@ -7,10 +7,16 @@ import App from './App.jsx'
 import './styles/aurora.css'
 // Premium cinematic skin — loads LAST so it wins over everything above.
 import './styles/premium.css'
+// Seasonal themes — inert unless the theme engine stamps data-season
+// (owner-controlled activation; every rule scoped under it, so the
+// default look is byte-identical when the attribute is absent).
+import './styles/theme-christmas.css'
 import { initTelemetry, reportAppError } from './telemetry.js'
 import { initActivity } from './activity.js'
 import { initTvMode } from './tvMode.js'
+import { initTheme } from './theme.js'
 initTvMode()
+initTheme()
 
 class ErrorBoundary extends Component {
   constructor(props) {

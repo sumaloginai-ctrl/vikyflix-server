@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="260" viewBox="0 0 260 260">
+  <!-- Christmas theme: far snowfall tile. Alpha-mask source: the shape is
+       the artwork, the color comes from CSS (mask-image + background-color). -->
+  <g fill="#ffffff">
+    <circle cx="22" cy="18" r="2.4"/>
+    <circle cx="93" cy="52" r="1.7"/>
+    <circle cx="174" cy="26" r="2.1"/>
+    <circle cx="241" cy="64" r="1.6"/>
+    <circle cx="58" cy="104" r="1.9"/>
+    <circle cx="150" cy="120" r="2.6"/>
+    <circle cx="218" cy="140" r="1.5"/>
+    <circle cx="36" cy="188" r="2.2"/>
+    <circle cx="118" cy="212" r="1.7"/>
+    <circle cx="196" cy="232" r="2.5"/>
+    <circle cx="250" cy="10" r="1.4"/>
+    <circle cx="10" cy="150" r="1.4"/>
+  </g>
+  <g stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" fill="none">
+    <path d="M70 36v8M66 40h8"/>
+    <path d="M205 84v9M200.5 88.5h9"/>
+    <path d="M132 156v10M127 161h10"/>
+    <path d="M86 246v8M82 250h8"/>
+  </g>
+</svg>

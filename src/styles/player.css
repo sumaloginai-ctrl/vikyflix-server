@@ -54,8 +54,26 @@
 .pro-player-root .player-ambient-backlight {
   position: absolute;
   inset: -15%;
-  background: radial-gradient(ellipse at center, var(--primary-glow) 0%, transparent 62%);
-  filter: blur(64px);
+  /* Soft ember wash behind the stage. This was filter: blur(64px) over a
+     single-stop gradient: a blur filter forces the element into its own
+     render surface, re-composited every presented frame during playback.
+     qa/fps-probe.mjs measured it (headless A/B, 2026-12-11): with the blur,
+     13-30% of compositor intervals missed a tick; without it ~0-2%. Two
+     stacked wide gradient ramps paint the same soft halo from the same
+     tokens, with no filter surface at all. Layer note: premium.css has no
+     rule on this class (its .pro-player-root rules are background/borders),
+     so this player.css rule wins by being the only one -- no !important
+     fight. */
+  background:
+    radial-gradient(ellipse at center, var(--primary-glow) 0%, transparent 40%),
+    radial-gradient(ellipse 140% 100% at center, var(--primary-glow) 12%, transparent 68%);
+  /* Declared on purpose, not left to inherit: legacy App.css:3096 still sets
+     `filter: blur(65px)` on .player-ambient-backlight at (0,1,0). Deleting
+     the filter from THIS rule (0,2,0) orphans the class back to that legacy
+     blur -- qa/fps-probe.mjs caught exactly that when the computed style
+     flipped to blur(65px) after the first edit. `filter: none` here wins by
+     specificity, no !important. */
+  filter: none;
   pointer-events: none;
   z-index: 1;
   opacity: 0.5;
@@ -1679,4 +1697,238 @@
 }
 .pro-player-root.chrome-visible {
   cursor: default;
+}
+
+/* ==========================================================================
+   Portrait (vertical) playback — phone-first vertical viewing.
+   Everything here is scoped to @media (orientation: portrait); not one
+   landscape rule above changes.
+   ========================================================================== */
+
+@media (orientation: portrait) {
+  /* Video: fills the width on a 16:9 stage, vertically centered by the
+     root's centered flex. Every view mode collapses to this presentation —
+     "cover" would crop a widescreen frame to meaninglessness on a tall
+     screen and "fill" would distort it. */
+  .pro-player-root .pro-video,
+  .pro-player-root .pro-video.mode-contain,
+  .pro-player-root .pro-video.mode-cover,
+  .pro-player-root .pro-video.mode-fill,
+  .pro-player-root .pro-video.mode-widescreen {
+    width: 100%;
+    height: auto;
+    max-height: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+  }
+
+  /* Title / episode block rides in the letterbox ABOVE the video stage
+     instead of floating over the artwork. max() keeps it on screen when
+     the letterbox is too short. */
+  .pro-player-root .player-top-bar {
+    top: max(0px, calc((100vh - (100vw * 9 / 16)) / 2 - 64px));
+    top: max(0px, calc((100dvh - (100dvw * 9 / 16)) / 2 - 64px));
+    padding-bottom: 0.6rem;
+  }
+
+  /* Toast + unmute pill hover just above the video stage. */
+  .pro-player-root .view-mode-toast,
+  .pro-player-root .unmute-banner-pill {
+    top: max(76px, calc((100vh - (100vw * 9 / 16)) / 2 - 56px));
+    top: max(76px, calc((100dvh - (100dvw * 9 / 16)) / 2 - 56px));
+  }
+
+  /* One-handed comfort: a roomier bottom bar with a heavier scrub head,
+     a larger main transport button, and full 44px targets on the top
+     quick actions (they are 40px in landscape). */
+  .pro-player-root .player-bottom-bar {
+    padding-top: 2.5rem;
+    gap: 0.55rem;
+  }
+
+  .pro-player-root .ply-play-btn {
+    width: 62px;
+    height: 62px;
+    min-width: 62px;
+  }
+
+  .pro-player-root .ply-action-row {
+    gap: 0.45rem;
+  }
+
+  .pro-player-root .top-bar-quick-actions .ply-action-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .pro-player-root .timeline-slider::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    margin-top: -6.5px;
+  }
+
+  .pro-player-root .timeline-slider:active::-webkit-slider-thumb {
+    transform: scale(1.3);
+  }
+}
+
+/* ==========================================================================
+   Miniplayer (.ply-mini) — the root itself becomes the floating window.
+   The <video> element never moves in the DOM; the root box shrinks to a
+   16:9 window in the bottom-right corner, so the "backdrop" is simply not
+   painted and not hit-testable — the app behind it stays visible and live.
+   premium.css forces `background: #000 !important` on .pro-player-root;
+   shrinking the box (instead of fighting that !important with a
+   transparent full-viewport backdrop) keeps that rule working FOR us: black
+   is exactly what the window needs behind the video.
+   ========================================================================== */
+
+/* Declared on the base selector so BOTH directions morph (adding the class
+   and removing it each animate). Only .ply-mini ever changes these
+   properties. */
+.pro-player-root {
+  transition:
+    top var(--dur-base) var(--ease-out),
+    left var(--dur-base) var(--ease-out),
+    width var(--dur-base) var(--ease-out),
+    height var(--dur-base) var(--ease-out),
+    border-radius var(--dur-base) var(--ease-out);
+}
+
+.pro-player-root.ply-mini {
+  --ply-mini-gap: max(12px, env(safe-area-inset-right, 0px));
+  --ply-mini-w: min(46vw, 240px);
+  --ply-mini-h: calc(var(--ply-mini-w) * 9 / 16);
+
+  top: max(0px, calc(100% - var(--ply-mini-h) - max(12px, env(safe-area-inset-bottom, 0px))));
+  left: calc(100% - var(--ply-mini-w) - var(--ply-mini-gap));
+  right: auto;
+  bottom: auto;
+  width: var(--ply-mini-w);
+  height: var(--ply-mini-h);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ply-line);
+  box-shadow: var(--shadow-raised);
+  overflow: hidden;
+}
+
+/* The video keeps the user's chosen fit and now fills the shrunken root
+   (this also neutralizes .mode-widescreen's viewport-sized box). */
+.pro-player-root.ply-mini .pro-video {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+/* Every other player layer is gone while minimized — the window shows only
+   the video, its title chip, the expand affordance and the close button
+   (feature contract with the App shell). */
+.pro-player-root.ply-mini .player-top-bar,
+.pro-player-root.ply-mini .player-bottom-bar,
+.pro-player-root.ply-mini .center-transport-overlay,
+.pro-player-root.ply-mini .gesture-hud-card,
+.pro-player-root.ply-mini .view-mode-toast,
+.pro-player-root.ply-mini .ply-seek-hint,
+.pro-player-root.ply-mini .speed-2x-badge-pill,
+.pro-player-root.ply-mini .unmute-banner-pill,
+.pro-player-root.ply-mini .player-buffering,
+.pro-player-root.ply-mini .player-error-overlay,
+.pro-player-root.ply-mini .online-sub-modal-backdrop,
+.pro-player-root.ply-mini .player-ambient-backlight {
+  display: none;
+}
+
+/* --- Mini window chrome ------------------------------------------------- */
+
+.pro-player-root.ply-mini .ply-mini-chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  pointer-events: none;
+  animation: ply-mini-in var(--dur-base) var(--ease-spring) both;
+}
+
+@keyframes ply-mini-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.pro-player-root.ply-mini .ply-mini-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  max-width: calc(100% - 56px);
+  margin: 0 0 5px 5px;
+  padding: 0.24rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 7, 12, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ply-ink);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.pro-player-root.ply-mini .ply-mini-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pro-player-root.ply-mini .ply-mini-ep {
+  flex: 0 0 auto;
+  color: var(--accent-gold);
+  font-weight: 800;
+}
+
+/* 44px touch targets (DESIGN_SPEC §5) — the whole window is the tap
+   surface for maximize; these two just ride on top of it. */
+.pro-player-root.ply-mini .ply-mini-chrome-btn {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(6, 7, 12, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ply-ink);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color var(--dur-fast) linear, color var(--dur-fast) linear,
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.pro-player-root.ply-mini .ply-mini-chrome-btn:hover {
+  background: var(--ply-surface-strong);
+  color: var(--primary);
+}
+
+.pro-player-root.ply-mini .ply-mini-chrome-btn:active { transform: scale(0.9); }
+
+.pro-player-root.ply-mini .ply-mini-expand { right: 0; bottom: 0; }
+.pro-player-root.ply-mini .ply-mini-close { top: 0; right: 0; }
+
+/* The auto-hidden-cursor rule earlier in this file uses !important; the mini
+   window needs the pointer back. Same file, same specificity — order wins. */
+.pro-player-root.ply-mini,
+.pro-player-root.ply-mini * {
+  cursor: default !important;
+}
+
+/* The global reduced-motion rule above only matches DESCENDANTS of the
+   root, so the root's own morph is collapsed here. */
+@media (prefers-reduced-motion: reduce) {
+  .pro-player-root {
+    transition-duration: 0.001ms;
+  }
 }

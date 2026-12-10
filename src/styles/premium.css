@@ -295,7 +295,25 @@ h1, h2, h3, h4, h5,
 }
 
 /* ---------- Shelves ---------- */
-.home-shelf { margin: 2.2rem 0 0.4rem; }
+.home-shelf {
+  margin: 2.2rem 0 0.4rem;
+  /* Far-shelf layout placeholder (home.css declares a flat 1px 320px): the
+     real band measures ~325px on phones and ~393px on desktop (2026-12-11).
+     An accurate estimate, plus the card-level ladder in App.css, removes
+     the shelf growth jump when a band first paints while scrolling.
+     Plain declaration on purpose: this file loads after home.css, so
+     source order wins the same-specificity contest without !important. */
+  contain-intrinsic-size: auto 1px auto 393px;
+}
+@media (max-width: 480px) {
+  .home-shelf { contain-intrinsic-size: auto 1px auto 325px; }
+}
+@media (min-width: 481px) and (max-width: 767px) {
+  .home-shelf { contain-intrinsic-size: auto 1px auto 352px; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .home-shelf { contain-intrinsic-size: auto 1px auto 397px; }
+}
 .home-shelf__head { align-items: baseline; gap: 12px; }
 .home-shelf__eyebrow {
   font-family: var(--pm-font-body) !important;
@@ -531,6 +549,28 @@ h1, h2, h3, h4, h5,
   border-radius: var(--pm-radius-xl) !important;
   box-shadow: 0 60px 140px -30px rgba(0, 0, 0, 0.95), inset 0 1px 0 var(--pm-nw255-08) !important;
 }
+/* Phones render the panel as a FULLSCREEN sheet — the base layer already
+   squares it there (search.css: border:none; border-radius:0), but the
+   blanket !important above re-added a 1px border and the 24px radius, so
+   every search opened with rounded screen-corner notches where only the
+   dim showed, plus a hairline ring at the edge (measured live 2026-12-11:
+   radius 24px, border 1px on a [0,0,390,844] rect). Restore the sheet
+   geometry this layer broke. */
+@media (max-width: 768px) {
+  .sr-panel {
+    border-radius: 0 !important;
+    border: none !important;
+  }
+}
+/* Command-palette focus: while search is open, the page behind leaves the
+   paint tree and the tab order (class toggled by SearchModal.jsx). The
+   behind-page text can never read through the panel in any theme, Tab can
+   no longer escape the dialog into the shelves, and screen readers stop
+   wandering past the aria-modal panel. The navbar, toasts, update dialogs
+   and the mini player live outside <main> and stay available under the
+   dim. The blurred backdrop itself is unchanged — this only empties what
+   is behind it. */
+html.vf-search-open .cine-main-viewport { visibility: hidden; }
 .sr-field {
   background: var(--pm-nw255-05) !important;
   border: 1px solid var(--pm-line) !important;
@@ -1676,7 +1716,13 @@ html[data-theme="light"] .cat-menu {
   background: #ffffff !important;
   box-shadow: 0 30px 80px -24px rgba(20, 25, 40, 0.35), 0 0 0 1px var(--pm-line) !important;
 }
-html[data-theme="light"] .sr-backdrop { background: rgba(20, 24, 36, 0.32) !important; }
+html[data-theme="light"] .sr-backdrop {
+  /* 0.32 left the page behind plainly readable around the panel while the
+     dark theme dims at 0.72 (owner "color overlay" complaint, 2026-12-11).
+     0.55 + the backdrop blur separates both themes consistently; the white
+     panel keeps the results' contrast untouched. */
+  background: rgba(20, 24, 36, 0.55) !important;
+}
 html[data-theme="light"] .sr-panel { background: #ffffff !important; }
 html[data-theme="light"] .det-sticky-header {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.80)) !important;

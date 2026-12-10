@@ -11,6 +11,8 @@ import {
 import {
   Play,
   Pause,
+  PictureInPicture,
+  PictureInPicture2,
   RotateCcw,
   Volume2,
   VolumeX,
@@ -48,6 +50,14 @@ import './styles/player.css';
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const SEEK_STEP = 10;
 
+// Miniplayer swipe-down: a fast downward FLICK on the player surface
+// minimizes. The distance gate is the brief's ~80px; the velocity gate tells
+// a flick apart from the deliberate brightness/volume drags that share the
+// same vertical axis (those adjust from 25px at drag speed and must never
+// trigger a minimize).
+const MINIMIZE_SWIPE_PX = 80;
+const MINIMIZE_SWIPE_VELOCITY = 0.45; // px per ms, positive = downward
+
 const VIEW_MODES = [
   { id: 'contain', label: 'Fit to Screen', desc: 'Original aspect ratio', short: 'FIT' },
   { id: 'cover', label: 'Zoom to Fill', desc: 'Fills entire screen', short: 'FILL' },
@@ -83,7 +93,7 @@ const ONLINE_QUALITY_OPTIONS = [
 const retriedOnceIds = new Set();
 const unresolvableIds = new Set();
 
-export default function VideoPlayer({ movie, onClose }) {
+export default function VideoPlayer({ movie, onClose, isMinimized = false, onMinimizeRequest = null }) {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
   const controlsTimeoutRef = useRef(null);
@@ -339,6 +349,51 @@ export default function VideoPlayer({ movie, onClose }) {
   // End the session when the player unmounts or switches to another title.
   useEffect(() => () => { endWatchSession(); }, [media.id]);
 
+  // ---- play_end on app kill (task-19) ------------------------------------
+  // endWatchSession used to fire only on onEnded and player unmount — a TV
+  // app killed with the remote's Home never unmounts, so those sessions
+  // ended with no play_end at all (tv-lead: 2 play starts, 0 play_end in the
+  // logs). Ending here on pagehide / visibilitychange→hidden covers the
+  // kill: endWatchSession is idempotent (it nulls the session BEFORE
+  // reporting), so the later unmount — or both hooks firing on the same
+  // kill — can never queue a second play_end. The existing pagehide flush
+  // in activity.js still delivers the queue; nothing is duplicated here.
+  // If the app was only backgrounded and the video is still rolling when it
+  // becomes visible again, begin a fresh session so watch-time keeps
+  // counting (reportPlay dedupes the repeat play event for 5 minutes).
+  // Latest-closure refs: the listeners bind once, but beginWatchSession
+  // captures the current media / season / episode context.
+  const endWatchSessionRef = useRef(endWatchSession);
+  const beginWatchSessionRef = useRef(beginWatchSession);
+  useEffect(() => {
+    endWatchSessionRef.current = endWatchSession;
+    beginWatchSessionRef.current = beginWatchSession;
+  });
+  useEffect(() => {
+    const endSessionForHide = () => {
+      try { if (endWatchSessionRef.current) endWatchSessionRef.current(); } catch (e) {}
+    };
+    const handleVisibilityForHide = () => {
+      if (document.visibilityState === 'hidden') {
+        endSessionForHide();
+      } else if (document.visibilityState === 'visible') {
+        // Playback that ran on in the background keeps counting as a new
+        // session; a video the OS paused stays paused until the user resumes
+        // it (onPlaying then begins the session the normal way).
+        const video = videoRef.current;
+        if (video && !video.paused && !video.seeking && video.readyState >= 2) {
+          try { if (beginWatchSessionRef.current) beginWatchSessionRef.current(); } catch (e) {}
+        }
+      }
+    };
+    window.addEventListener('pagehide', endSessionForHide);
+    document.addEventListener('visibilitychange', handleVisibilityForHide);
+    return () => {
+      window.removeEventListener('pagehide', endSessionForHide);
+      document.removeEventListener('visibilitychange', handleVisibilityForHide);
+    };
+  }, []);
+
   // Persistent subtitles: downloaded/imported tracks survive leaving the
   // player (and app restarts). Stored per title — and per episode for
   // series, so switching episodes swaps in that episode's saved set.
@@ -357,13 +412,16 @@ export default function VideoPlayer({ movie, onClose }) {
     );
   }, [subtitleStoreKey]);
 
-  // Immersive playback: hide the Android status bar (wifi / data icons),
-  // enter fullscreen and lock to landscape the moment the player opens.
-  // Everything is restored when the player closes.
-  // Landscape the moment the player opens (the ScreenOrientation plugin does
-  // the real rotation inside the Android WebView — the DOM orientation API
-  // silently rejects lock() there). The web fullscreen call is NOT used: it
-  // swallows the Android system navigation bar. All restored on close.
+  // Immersive playback: hide the Android status bar (wifi / data icons) and
+  // enter fullscreen the moment the player opens. Everything is restored when
+  // the player closes.
+  // Portrait playback (owner: "vertical not at all working in app"):
+  // orientation now FOLLOWS the device — no forced landscape lock while
+  // playing. The 2.11.0 portrait layout (player.css, @media orientation:
+  // portrait) handles a phone held vertically, landscape is unchanged, and
+  // TV hardware is always-landscape either way. The web fullscreen call is
+  // NOT used: it swallows the Android system navigation bar. All restored on
+  // close.
   useEffect(() => {
     const native = window.Capacitor?.isNativePlatform?.();
     if (native) {
@@ -387,17 +445,9 @@ export default function VideoPlayer({ movie, onClose }) {
       }
     } catch (e) {}
 
-    (async () => {
-      try {
-        await ScreenOrientation.lock({ orientation: 'landscape' });
-      } catch (e) {
-        try {
-          if (window.screen?.orientation?.lock) {
-            window.screen.orientation.lock('landscape').catch(() => {});
-          }
-        } catch (e2) {}
-      }
-    })();
+    // Orientation follows the device (portrait playback): no lock here. If
+    // some platform still holds one (the fullscreen toggle below can lock),
+    // the close path unlocks it.
     setIsFullscreen(true);
 
     return () => {
@@ -414,9 +464,11 @@ export default function VideoPlayer({ movie, onClose }) {
         }
       } catch (e) {}
 
+      // Unlock on close — release whatever orientation lock the platform may
+      // still hold so the app follows the device orientation again, but
+      // never force a rotation of our own.
       (async () => {
         try {
-          await ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
           await ScreenOrientation.unlock().catch(() => {});
         } catch (e) {}
       })();
@@ -457,6 +509,79 @@ export default function VideoPlayer({ movie, onClose }) {
     setShowViewMenu(false);
   }, []);
 
+  // ---- Miniplayer (shell-owned flag, player-owned skin) --------------------
+  // isMinimized / onMinimizeRequest are the App shell's contract (new props).
+  // While a title sits in the ERR-5 unavailable fallback the flag is IGNORED —
+  // that overlay needs the whole screen (CRITICAL #1 of the feature brief:
+  // when titleUnavailable is true the layout stays the normal full overlay).
+  const miniActive = Boolean(isMinimized) && !titleUnavailable;
+  const miniActiveRef = useRef(miniActive);
+  const prevMiniRef = useRef(false);
+
+  // Entering mini: close stray menus/modal, release the immersive shell
+  // (element fullscreen + landscape lock) so the app shows behind the mini
+  // window — element-fullscreen would otherwise paint the backdrop black.
+  // Maximize rebuilds the shell from the tap's user activation. The <video>
+  // element itself is never touched: playback runs uninterrupted through the
+  // transition, so watch-time tracking keeps firing (CRITICAL #2).
+  useEffect(() => {
+    miniActiveRef.current = miniActive;
+    if (miniActive === prevMiniRef.current) return;
+    prevMiniRef.current = miniActive;
+
+    if (miniActive) {
+      closeAllMenus();
+      setShowOnlineSubModal(false);
+      setGestureHUD(null);
+      try {
+        if (window.AndroidFullscreen?.exitImmersive) {
+          window.AndroidFullscreen.exitImmersive();
+        }
+      } catch (e) {}
+      try {
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        }
+      } catch (e) {}
+      (async () => {
+        try {
+          await ScreenOrientation.unlock().catch(() => {});
+        } catch (e) {}
+        try {
+          if (window.screen?.orientation?.unlock) {
+            window.screen.orientation.unlock();
+          }
+        } catch (e) {}
+      })();
+      try {
+        if (window.Capacitor?.isNativePlatform?.()) StatusBar.show().catch(() => {});
+      } catch (e) {}
+      return;
+    }
+
+    // Re-maximized: restore the immersive shell the way the mount effect
+    // built it (defensive — every call optional, every failure ignored).
+    try {
+      if (window.AndroidFullscreen?.enterImmersive) {
+        window.AndroidFullscreen.enterImmersive();
+      }
+    } catch (e) {}
+    try {
+      const el = containerRef.current;
+      if (el && el.requestFullscreen) el.requestFullscreen().catch(() => {});
+      else if (el && el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } catch (e) {}
+    (async () => {
+      try {
+        await ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
+      } catch (e) {}
+    })();
+    try {
+      if (window.Capacitor?.isNativePlatform?.()) StatusBar.hide().catch(() => {});
+    } catch (e) {}
+  }, [miniActive, closeAllMenus]);
+
   // Controls hide/show timer — 3.5s of inactivity, then the chrome slides
   // away. While a menu is open the chrome stays put (the next interaction
   // re-arms the timer).
@@ -474,6 +599,48 @@ export default function VideoPlayer({ movie, onClose }) {
     setShowControls(true);
     armControlsTimeout();
   }, [armControlsTimeout]);
+
+  // ---- native Android PiP (task-20, web/android/PIP_NOTES.md) -----------
+  // The mobile APK injects window.VFPipNative; browsers, the TV flavor and
+  // API < 26 devices never do, so every access below is optional-chained and
+  // a no-op there. No new syntax/API floor: the build target lowers the
+  // optional chaining, and addEventListener / visibilitychange / pagehide /
+  // CustomEvent.detail are all far below the Chrome 66 player floor.
+  const [pipActive, setPipActive] = useState(false);
+
+  // Arm/disarm the native "playback is live" flag — the only thing that
+  // lets the Home button auto-shrink the app into the floating PiP window.
+  const setPipPlaybackActive = useCallback((active) => {
+    try { window.VFPipNative?.setPlaybackActive(Boolean(active)); } catch (e) {}
+  }, []);
+
+  // The flag must never outlive the player: closing it without a
+  // pause/end/error first would leave the native side armed, and the next
+  // Home press would wrongly shrink a non-playing app.
+  useEffect(() => () => { setPipPlaybackActive(false); }, [setPipPlaybackActive]);
+
+  // The system PiP transition arrives as a native CustomEvent on the
+  // WebView. Entering: strip the non-video chrome (bars, transport, menus,
+  // modal, transients) so the 16:9 floating window is pure video. Leaving:
+  // bring the chrome back — triggerShowControls re-arms the auto-hide.
+  useEffect(() => {
+    const handlePipChange = (e) => {
+      const inPip = Boolean(e && e.detail);
+      setPipActive(inPip);
+      if (inPip) {
+        setShowControls(false);
+        closeAllMenus();
+        setShowOnlineSubModal(false);
+        setGestureHUD(null);
+        setViewToast(null);
+        setSeekHint(null);
+      } else {
+        triggerShowControls();
+      }
+    };
+    window.addEventListener('vf-pip-change', handlePipChange);
+    return () => window.removeEventListener('vf-pip-change', handlePipChange);
+  }, [closeAllMenus, triggerShowControls]);
 
   // Playback control actions
   const togglePlay = useCallback(() => {
@@ -717,9 +884,11 @@ export default function VideoPlayer({ movie, onClose }) {
         if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
         else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
       } catch (e) {}
+      // Leaving the fullscreen-immersive shell: release the orientation
+      // lock (the enter path above may have set one) and follow the device
+      // again — no forced rotation.
       (async () => {
         try {
-          await ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
           await ScreenOrientation.unlock().catch(() => {});
         } catch (e) {}
       })();
@@ -943,9 +1112,27 @@ export default function VideoPlayer({ movie, onClose }) {
   // keep the normal error flow). A probe that cannot be read at all
   // (native bridge, CORS-hidden status) is inconclusive: the <video>
   // code-4-after-load guard below takes over instead. Never throws.
+  // Bounded probe helper: AbortController + setTimeout (Chrome 66+, already
+  // in the player's compat floor) instead of AbortSignal.timeout (Chrome 103+
+  // — it pushed the player chunk above the old-TV WebView target and failed
+  // qa/tools/compat-scan.mjs). clearTimeout always runs; abort after resolve
+  // is a no-op.
+  const probeFetch = useCallback(async (url) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, 3000);
+    try {
+      return await fetch(url, { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }, []);
+
   const probeStreamResolve = useCallback(async (url) => {
     try {
-      const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+      // A stalled network must never hold the play gate open — timeout
+      // = inconclusive = playback proceeds (the <video> code-4 guard
+      // still catches dead titles).
+      const res = await probeFetch(url);
       if (res.ok || res.status === 206 || res.status === 416) return 'ok';
       if (res.status === 404) {
         // Max 1 retry per id: the cache-buster makes the proxy drop its
@@ -953,7 +1140,7 @@ export default function VideoPlayer({ movie, onClose }) {
         if (mediaId && !retriedOnceIds.has(mediaId)) {
           retriedOnceIds.add(mediaId);
           const bustUrl = url + (url.includes('?') ? '&' : '?') + 'r=' + Date.now();
-          const res2 = await fetch(bustUrl, { method: 'HEAD', cache: 'no-store' });
+          const res2 = await probeFetch(bustUrl);
           if (res2.ok || res2.status === 206 || res2.status === 416) return 'ok';
         }
         return 'unresolvable';
@@ -962,7 +1149,7 @@ export default function VideoPlayer({ movie, onClose }) {
     } catch (e) {
       return 'inconclusive';
     }
-  }, [mediaId]);
+  }, [mediaId, probeFetch]);
 
   // ERR-5 resolve gate (MUST stay declared before the player-init effect so
   // the gate closes synchronously before init runs in the same commit).
@@ -1294,6 +1481,13 @@ export default function VideoPlayer({ movie, onClose }) {
 
     if (isHolding2xRef.current) return;
 
+    // Mini window: any tap re-maximizes. The close / expand buttons stop
+    // propagation, so they never route through here.
+    if (miniActiveRef.current) {
+      if (onMinimizeRequest) onMinimizeRequest(false);
+      return;
+    }
+
     if (
       e.target.closest('.player-top-bar') ||
       e.target.closest('.player-bottom-bar') ||
@@ -1313,6 +1507,8 @@ export default function VideoPlayer({ movie, onClose }) {
 
   // Mouse handlers for desktop click-and-hold 2x speed
   const handleMouseDown = (e) => {
+    if (miniActiveRef.current) return;
+
     if (
       e.target.closest('.player-top-bar') ||
       e.target.closest('.player-bottom-bar') ||
@@ -1329,12 +1525,16 @@ export default function VideoPlayer({ movie, onClose }) {
   };
 
   const handleMouseUp = () => {
+    if (miniActiveRef.current) return;
     endLongPress2x();
   };
 
   // Touch Gestures: Long Press 2X Speed, Left Thumb Brightness, Right Thumb Volume
   const handleTouchStart = (e) => {
     lastTouchTimeRef.current = Date.now();
+    // Mini window: taps are click-driven (handleToggleControls maximizes);
+    // the surface gesture vocabulary is suspended while minimized.
+    if (miniActiveRef.current) return;
     const touch = e.touches[0];
     if (!touch || !containerRef.current || showOnlineSubModal) return;
 
@@ -1374,6 +1574,7 @@ export default function VideoPlayer({ movie, onClose }) {
   const handleTouchMove = (e) => {
     lastTouchTimeRef.current = Date.now();
     const touch = e.touches[0];
+    if (miniActiveRef.current) return;
     if (!touch || !containerRef.current || showOnlineSubModal || !touchStartRef.current?.isGestureActive) return;
 
     const rect = containerRef.current.getBoundingClientRect();
@@ -1390,8 +1591,55 @@ export default function VideoPlayer({ movie, onClose }) {
       }
     }
 
-    // Require deliberate vertical drag for HUD
-    if (Math.abs(deltaY) > 25 && Math.abs(deltaY) > Math.abs(deltaX) * 1.3 && !isHolding2xRef.current) {
+    // ---- Swipe-down → miniplayer ---------------------------------------
+    // A fast, predominantly vertical downward flick minimizes. Disambiguated
+    // from everything else on this surface:
+    //  - the timeline scrub never reaches here (it starts on
+    //    .player-bottom-bar and touch-start already refused the gesture);
+    //  - the 2x long-press is cancelled by any 15px movement and blocked
+    //    outright while isHolding2x is engaged;
+    //  - the brightness/volume drags are SLOW — the velocity claim below
+    //    fires before their 25px threshold engages, so a deliberate drag
+    //    keeps adjusting and only a genuine flick minimizes.
+    if (onMinimizeRequest && !isHolding2xRef.current) {
+      const nowMs = Date.now();
+      const lastMove = touchStartRef.current.lastMove ||
+        { t: touchStartRef.current.time, y: touchStartRef.current.y };
+      const downTravel = currentY - touchStartRef.current.y;
+      const instantV = (currentY - lastMove.y) / Math.max(1, nowMs - lastMove.t);
+      touchStartRef.current.lastMove = { t: nowMs, y: currentY };
+
+      if (
+        !touchStartRef.current.isMinimizeSwipe &&
+        downTravel > 28 &&
+        downTravel > Math.abs(deltaX) * 1.4 &&
+        instantV > MINIMIZE_SWIPE_VELOCITY
+      ) {
+        touchStartRef.current.isMinimizeSwipe = true;
+      }
+
+      if (
+        touchStartRef.current.isMinimizeSwipe &&
+        downTravel > MINIMIZE_SWIPE_PX &&
+        downTravel > Math.abs(deltaX) * 1.4
+      ) {
+        // Swallow the rest of this touch: no HUD, no tap handling on
+        // touchend, and no trailing synthetic click toggling the chrome.
+        touchStartRef.current.isGestureActive = false;
+        touchStartRef.current.hasMoved = true;
+        ignoreClickUntilRef.current = Date.now() + 600;
+        endLongPress2x();
+        onMinimizeRequest(true);
+        return;
+      }
+    }
+
+    // Require deliberate vertical drag for HUD (never while the touch is
+    // claimed by the minimize flick above).
+    if (
+      !touchStartRef.current.isMinimizeSwipe &&
+      Math.abs(deltaY) > 25 && Math.abs(deltaY) > Math.abs(deltaX) * 1.3 && !isHolding2xRef.current
+    ) {
       touchStartRef.current.hasMoved = true;
       if (touchStartRef.current.isBrightness) {
         const newBright = Math.min(1.5, Math.max(0.2, touchStartRef.current.startVal + (deltaY / sensitivity)));
@@ -1413,6 +1661,9 @@ export default function VideoPlayer({ movie, onClose }) {
   const handleTouchEnd = (e) => {
     const now = Date.now();
     lastTouchTimeRef.current = now;
+
+    // Mini window: tap-to-maximize is click-driven; zone/seek logic is off.
+    if (miniActiveRef.current) return;
 
     if (gestureHUD) {
       if (hudTimeoutRef.current) clearTimeout(hudTimeoutRef.current);
@@ -1987,9 +2238,9 @@ const ISO_LANG_MAP = {
   return (
     <div
       ref={containerRef}
-      className={`pro-player-root ${isFullscreen ? 'fullscreen' : ''} ${is2xSpeedActive ? 'speed-2x-active' : ''} ${showControls ? 'chrome-visible' : 'chrome-hidden'}`}
+      className={`pro-player-root ${isFullscreen ? 'fullscreen' : ''} ${is2xSpeedActive ? 'speed-2x-active' : ''} ${showControls ? 'chrome-visible' : 'chrome-hidden'} ${miniActive ? 'ply-mini' : ''}`}
       onClick={handleToggleControls}
-      onMouseMove={triggerShowControls}
+      onMouseMove={() => { if (!miniActiveRef.current) triggerShowControls(); }}
       onMouseDown={handleMouseDown}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
@@ -1998,7 +2249,15 @@ const ISO_LANG_MAP = {
       onTouchEnd={handleTouchEnd}
       onTouchCancel={endLongPress2x}
       onContextMenu={(e) => e.preventDefault()}
-      style={{ filter: `brightness(${brightness})` }}
+      // 60fps gate (Team UI/UX): a filter on the video's ancestor forces the
+      // whole subtree through an intermediate render surface every presented
+      // frame, so the video never sits on its own compositor layer. Measured
+      // by qa/fps-probe.mjs (headless A/B, 2026-12-11): root filter present ->
+      // 30% of compositor intervals missed; filter omitted -> ~0-7%. The
+      // brightness gesture (0.2-1.5) still applies exactly as designed; the
+      // untouched default (1) is a visual no-op, so omitting it changes
+      // nothing on screen and un-blocks direct video compositing.
+      style={{ filter: brightness !== 1 ? `brightness(${brightness})` : undefined }}
     >
       {/* 2X Speed Long-Press Floating Badge */}
       {is2xSpeedActive && (
@@ -2057,8 +2316,9 @@ const ISO_LANG_MAP = {
         </div>
       )}
 
-      {/* Center transport — primary touch controls shown whenever chrome is visible */}
-      {showControls && !loading && !streamError && !titleUnavailable && (
+      {/* Center transport — primary touch controls shown whenever chrome is visible.
+          Hidden in native PiP mode: the floating window shows pure video. */}
+      {showControls && !pipActive && !loading && !streamError && !titleUnavailable && (
         <div className="center-transport-overlay">
           {prevEpisode && (
             <button
@@ -2124,8 +2384,8 @@ const ISO_LANG_MAP = {
         </div>
       )}
 
-      {/* Unmute Pill when Autoplaying Muted */}
-      {isMuted && isPlaying && !loading && (
+      {/* Unmute Pill when Autoplaying Muted — hidden in native PiP mode */}
+      {isMuted && isPlaying && !loading && !pipActive && (
         <button
           className="unmute-banner-pill"
           onClick={(e) => {
@@ -2180,16 +2440,24 @@ const ISO_LANG_MAP = {
           setStreamError(null);
           setIsPlaying(true);
           beginWatchSession();
+          // Native PiP: playback is live — arm the Home-button auto-PiP.
+          setPipPlaybackActive(true);
         }}
         onPause={() => {
           setIsPlaying(false);
           pauseTimestampRef.current = Date.now();
+          // Native PiP: playback is not live — Home must background normally.
+          setPipPlaybackActive(false);
         }}
         onEnded={() => {
           setIsPlaying(false);
           endWatchSession();
+          setPipPlaybackActive(false);
         }}
         onError={() => {
+          // Native PiP: first statement on purpose — every early return below
+          // (ERR-5 dead-id fallback included) must still disarm the flag.
+          setPipPlaybackActive(false);
           const code = videoRef.current?.error?.code;
           const currentMediaId = media && media.id;
 
@@ -2264,6 +2532,44 @@ const ISO_LANG_MAP = {
         </div>
       )}
 
+      {/* Miniplayer chrome — the ONLY visible skin while minimized: a title
+          chip, an expand affordance and a close. The window itself (the
+          shrunk root) is the tap-to-maximize surface; the <video> element
+          stays exactly where it is in the DOM — never unmounted, never
+          re-parented, playback uninterrupted. */}
+      {miniActive && (
+        <div className="ply-mini-chrome">
+          <span className="ply-mini-title" title={media.title}>
+            <span className="ply-mini-name">{cleanPlayTitle(media.title)}</span>
+            {hasEpisodeContext && (
+              <span className="ply-mini-ep">S{activeSeasonNumber} · E{activeEpisodeNumber}</span>
+            )}
+          </span>
+          <button
+            className="ply-mini-chrome-btn ply-mini-expand"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onMinimizeRequest) onMinimizeRequest(false);
+            }}
+            title="Expand player"
+            aria-label="Expand player"
+          >
+            <Maximize2 size={17} />
+          </button>
+          <button
+            className="ply-mini-chrome-btn ply-mini-close"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            title="Close player"
+            aria-label="Close player"
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
+
       {/* Playback Error Overlay */}
       {streamError && !titleUnavailable && (
         <div className="player-error-overlay" onClick={(e) => e.stopPropagation()}>
@@ -2311,8 +2617,8 @@ const ISO_LANG_MAP = {
         </div>
       )}
 
-      {/* Top Header Overlay */}
-      <div className={`player-top-bar ${showControls ? 'visible' : 'hidden'}`}>
+      {/* Top Header Overlay — hidden in native PiP mode (pure video window) */}
+      <div className={`player-top-bar ${(showControls && !pipActive) ? 'visible' : 'hidden'}`}>
         <div className="top-title-info">
           <button
             className="player-back-btn"
@@ -2644,8 +2950,8 @@ const ISO_LANG_MAP = {
         </div>
       </div>
 
-      {/* Bottom Controls Bar */}
-      <div className={`player-bottom-bar ${showControls ? 'visible' : 'hidden'}`}>
+      {/* Bottom Controls Bar — hidden in native PiP mode (pure video window) */}
+      <div className={`player-bottom-bar ${(showControls && !pipActive) ? 'visible' : 'hidden'}`}>
         {/* 1 — Seek bar (buffered range + draggable head) */}
         <div className="progress-timeline-wrapper">
           <div className="ply-seek-track" aria-hidden="true">
@@ -2735,6 +3041,41 @@ const ISO_LANG_MAP = {
                 aria-label="Volume slider"
               />
             </div>
+
+            {/* Miniplayer — shrink to the floating window (swipe down too) */}
+            {onMinimizeRequest && !titleUnavailable && (
+              <button
+                className="ctrl-icon-btn ply-mini-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMinimizeRequest(true);
+                }}
+                title="Minimize to miniplayer"
+                aria-label="Minimize to miniplayer"
+              >
+                <PictureInPicture size={19} />
+              </button>
+            )}
+
+            {/* Native Android PiP — window.VFPipNative exists only in the
+                phone APK, so browsers and the TV flavor never even render
+                this button. enterPip() asks the OS for the 16:9 floating
+                window; the transition itself arrives via the vf-pip-change
+                listener, which hides the chrome. */}
+            {window.VFPipNative != null && (
+              <button
+                className="ctrl-icon-btn ply-native-pip-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  try { window.VFPipNative?.enterPip(); } catch (err) {}
+                  triggerShowControls();
+                }}
+                title="Picture in Picture"
+                aria-label="Enter picture in picture"
+              >
+                <PictureInPicture2 size={19} />
+              </button>
+            )}
 
             {/* Single Screen Size & Fit Control (Bottom Right) */}
             <button

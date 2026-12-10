@@ -39,6 +39,16 @@ export default function SearchModal({
     }
   }, [isOpen]);
 
+  // While the palette is open, the page behind leaves the paint tree and
+  // the tab order (premium.css: html.vf-search-open .cine-main-viewport).
+  // The shelves behind can never read through the results, and keyboard
+  // focus cannot escape the dialog into the page behind it.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    document.documentElement.classList.add('vf-search-open');
+    return () => document.documentElement.classList.remove('vf-search-open');
+  }, [isOpen]);
+
   // One precomputed haystack per catalog item — built when the catalog
   // arrives, NOT per keystroke. Scanning lowercase-joined genre/language/
   // arrays across 7,000 titles on every key press was the search lag.
