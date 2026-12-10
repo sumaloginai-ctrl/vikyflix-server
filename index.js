@@ -8,7 +8,7 @@ require('dotenv').config();
 
 const { pruneCache } = require('./transcoder');
 const { searchOnlineSubtitles, downloadAndConvertSubtitle, srtToVtt, isPrivateHost, writeSubtitleFile } = require('./subtitles');
-const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta } = require('./moviebox');
+const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta } = require('./moviebox');
 const telemetry = require('./telemetry');
 const activity = require('./activity');
 const { encodeCompactCatalog } = require('./catalog-compact');
@@ -192,6 +192,13 @@ app.post('/api/telemetry/events', telemetry.handler);
 app.use('/api/activity/events', rateLimit({ windowMs: 60000, max: 180, globalMax: 4000 }));
 app.post('/api/activity/events', activity.handler);
 
+// Continue Watching cross-device sync (pairing code, no accounts) — cw-sync.js
+// is self-contained (verified: 26/26 router trace, fs-sync PASS) and carries
+// its own per-IP limiter; mounted before the SPA fallback so /api/cw/:code
+// is never swallowed by the static catch-all.
+const cwSyncRouter = require('./cw-sync');
+app.use('/api', cwSyncRouter); // GET/PUT /api/cw/:code
+
 // High-speed local poster cache delivery with immutable 1-year browser cache
 // --- Poster variant queue (bounded concurrency, async) ---
 const posterVariantQueue = [];
@@ -289,17 +296,37 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 105,
-    versionName: '2.10.38',
+    versionCode: 107,
+    versionName: '2.11.1',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.10.38 — each title now belongs to one clear genre row (horror-comedies stay in Horror), duplicate language editions are merged, and South Cinema only lists films whose original language is Tamil, Telugu, Malayalam or Kannada.'
-      : 'Categories now assign each title one clear genre, so horror films no longer appear in Comedy. Duplicate language editions are merged, and South Cinema lists only Tamil, Telugu, Malayalam and Kannada originals.'
+      ? 'MovieFlix TV 2.11.1 — this update fixes the 2.11.0 packaging error that shipped an outdated interface; playback reliability: unavailable titles show a friendly notice, faster play start.'
+      : 'MovieFlix 2.11.1 — IMPORTANT: 2.11.0 shipped with an outdated interface by a packaging error; this update brings the real new experience: swipe down while watching for a floating mini-player, polished portrait browsing, faster play start and friendly notices for unavailable titles. Picture-in-Picture arrives in the next build.'
   });
+});
+
+// ---- Seasonal theme engine (Team DESIGN) ----
+// The app-wide visual theme is chosen HERE on the server, like the OTA
+// manifest above. ACTIVE_THEME: flip to a shipped theme id (e.g.
+// 'christmas') to activate — rollback = set back to 'default' + restart;
+// owner approval required per Skills/teams.md. 'default' means: clients
+// remove their data-season attribute and render today's baseline look.
+const ACTIVE_THEME = 'default';
+
+// Asked by clients at boot (web/src/theme.js). Same always-fresh caching as
+// /api/app/version, so a flipped constant is live on the next client boot
+// with zero cache lag. `version` is a cheap answer marker for debugging.
+app.get('/api/app/theme', (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({ active: ACTIVE_THEME, version: Date.now() });
+  } catch (err) {
+    res.status(500).json({ error: 'theme lookup failed' });
+  }
 });
 
 // Share build: identical app without REQUEST_INSTALL_PACKAGES — the one
@@ -1109,6 +1136,30 @@ app.get('/api/moviebox/stream/:id', async (req, res) => {
       const cleanId = String(req.params.id || '').replace(/^mb_/, '');
       if (!/^\d{5,25}$/.test(cleanId)) return res.status(404).json({ error: 'Title not found' });
       movie = { id: `mb_${cleanId}`, subjectId: cleanId, title: '', _editionOnly: true };
+    }
+
+    // HEAD = the player's dead-title probe (ERR-5 resolve gate). Answer from
+    // the resolve caches ONLY — a probe must never pay edition enrich, series
+    // seasons or the upstream resolve. Cold HEADs through the full pipeline
+    // measured 4.4s, which made every app play start feel slow (2026-12-10).
+    // 'dead' → 404 so the client shows the friendly fallback; hit/unknown →
+    // 200 blind pass — the GET that follows pays the resolve exactly like
+    // pre-gate playback. Probes now cost ~50ms instead of seconds.
+    if (req.method === 'HEAD') {
+      let probeSubject = (movie && movie.subjectId) ? String(movie.subjectId) : null;
+      if (!movie) {
+        const cleanProbeId = String(req.params.id || '').replace(/^mb_/, '');
+        if (/^\d{5,25}$/.test(cleanProbeId)) probeSubject = cleanProbeId;
+      }
+      if (probeSubject) {
+        const probeSe = req.query.se ? parseInt(req.query.se, 10) : null;
+        const probeEp = req.query.ep ? parseInt(req.query.ep, 10) : null;
+        const verdict = peekMovieBoxStream(probeSubject, probeSe, probeEp, req.query.res);
+        if (verdict === 'dead') {
+          return res.status(404).json({ error: 'Stream not available', message: 'This title has no playable stream (checked recently)' });
+        }
+      }
+      return res.sendStatus(200);
     }
 
     // Sleeping editions (an original the channel listing never surfaced) are

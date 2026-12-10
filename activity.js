@@ -8,7 +8,10 @@
  * Deliberately separate from telemetry.js:
  *  - telemetry = failures (alerts, incidents, fixes)
  *  - activity  = normal usage ("what was watched"), never triggers alerts
- * No names, no IPs, no accounts — only the anonymous installId.
+ * No names, no accounts — only the anonymous installId. The client network
+ * address (ip) IS stored per owner instruction (2026-12-10): it is derived
+ * SERVER-SIDE from the request (CF-Connecting-IP → X-Forwarded-For → socket)
+ * and can never be supplied or spoofed by the client body.
  */
 'use strict';
 
@@ -121,10 +124,28 @@ function appendEvents(events) {
   }
 }
 
+/**
+ * Resolve the client network address for storage. Server-side only: the client
+ * body can never set it (the event whitelist `FIELDS` does not include `ip`).
+ * Priority matches index.js clientIp(): Cloudflare's CF-Connecting-IP (the
+ * real visitor behind the tunnel) → first X-Forwarded-For hop → socket.
+ */
+function clientIpFromReq(req) {
+  try {
+    const cf = req.headers['cf-connecting-ip'];
+    if (cf) return String(cf).split(',')[0].trim().slice(0, 64);
+    const xf = req.headers['x-forwarded-for'];
+    if (xf) return String(xf).split(',')[0].trim().slice(0, 64);
+    const ra = req.socket && req.socket.remoteAddress;
+    if (typeof ra === 'string') return ra.replace(/^::ffff:/, '').slice(0, 64);
+  } catch (e) { /* fall through */ }
+  return 'unknown';
+}
+
 /** POST /api/activity/events — always 204; never throws into the request path. */
 function handler(req, res) {
   try {
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const ip = clientIpFromReq(req);
     const minute = Math.floor(Date.now() / 60000);
     let bucket = rateBuckets.get(ip);
     if (!bucket || bucket.minute !== minute) {
@@ -141,6 +162,7 @@ function handler(req, res) {
       const event = sanitizeEvent(raw);
       if (!event) continue;
       bucket.count++;
+      event.ip = ip; // owner instruction 2026-12-10: store the network address per event
       accepted.push(event);
     }
     appendEvents(accepted);

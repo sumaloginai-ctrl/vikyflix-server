@@ -265,6 +265,25 @@ function invalidateStreamCache(subjectId, se = null, ep = null, wantRes = null) 
   streamCache.delete(String(subjectId));
 }
 
+/**
+ * Cache-only peek for the player's HEAD probe (play-start latency fix,
+ * 2026-12-10). Answers from the resolve caches with ZERO upstream work:
+ *  'hit'     — a fresh resolved stream exists
+ *  'dead'    — resolve failed recently (dead title)
+ *  'unknown' — not cached either way; let the GET pay the resolve
+ * Same key format as resolveMovieBoxStream so the answers line up.
+ */
+function peekMovieBoxStream(subjectId, se = null, ep = null, wantRes = null) {
+  const isEpisode = se != null && ep != null && Number(se) > 0 && Number(ep) > 0;
+  const resTag = ['360', '480', '720', '1080'].includes(String(wantRes)) ? String(wantRes) : null;
+  const cacheKey = `${isEpisode ? `${subjectId}:${se}:${ep}` : subjectId}${resTag ? `@${resTag}` : ''}`;
+  const cached = streamCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return 'hit';
+  const failedAt = streamFailAt.get(cacheKey);
+  if (failedAt && Date.now() - failedAt < STREAM_FAIL_TTL_MS) return 'dead';
+  return 'unknown';
+}
+
 function loadHostCandidates() {
   try {
     const parsed = JSON.parse(fs.readFileSync(HOSTS_FILE, 'utf8'));
@@ -2024,6 +2043,7 @@ module.exports = {
   matchMovieBoxMetadata,
   resolveMovieBoxStream,
   invalidateStreamCache,
+  peekMovieBoxStream,
   fetchSeriesSeasons,
   enrichCardEditions,
   stampOriginalLanguage,
