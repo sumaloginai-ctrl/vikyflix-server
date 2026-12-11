@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#06070c" />
+    <meta name="robots" content="noindex" />
+    <title>MovieFlix - Offline</title>
+    <!-- Offline fallback served by /sw.js when a navigation fails.
+         Self-contained on purpose: no external styles, fonts, scripts or
+         images. The inline style block is allowed by the app CSP
+         (style-src 'self' 'unsafe-inline'); there is no inline script. -->
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      :root {
+        color-scheme: dark;
+        --bg-deep: #06070c;
+        --bg-surface: #10131d;
+        --border-subtle: rgba(255, 255, 255, 0.07);
+        --text-main: #ffffff;
+        --text-muted: #aab3c8;
+        --text-dim: #7f8a9d;
+        --primary: #ff4d6d;
+        --primary-hover: #ff6b85;
+        --primary-gradient: linear-gradient(135deg, #ff4d6d 0%, #ff7a45 48%, #ffc15e 100%);
+        --radius-lg: 18px;
+        --radius-pill: 999px;
+      }
+
+      html,
+      body {
+        min-height: 100%;
+      }
+
+      body {
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background:
+          radial-gradient(circle at 50% 0%, rgba(255, 77, 109, 0.1) 0%, transparent 46%),
+          var(--bg-deep);
+        color: var(--text-main);
+        font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      main {
+        width: 100%;
+        max-width: 420px;
+        padding: 40px 28px 32px;
+        text-align: center;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-lg);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 30px rgba(0, 0, 0, 0.4);
+      }
+
+      .mark {
+        display: block;
+        width: 64px;
+        height: 80px;
+        margin: 0 auto 22px;
+        fill: #ffffff;
+      }
+
+      .wordmark {
+        margin-bottom: 10px;
+        font-family: 'Sora', 'Segoe UI', system-ui, sans-serif;
+        font-size: 1.3rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+      }
+
+      h1 {
+        margin-bottom: 12px;
+        font-family: 'Sora', 'Segoe UI', system-ui, sans-serif;
+        font-size: 1.45rem;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+
+      p {
+        margin-bottom: 26px;
+        color: var(--text-muted);
+        font-size: 0.95rem;
+        line-height: 1.55;
+      }
+
+      .retry {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 160px;
+        min-height: 44px;
+        padding: 12px 28px;
+        background: var(--primary-gradient);
+        color: #ffffff;
+        font-size: 0.95rem;
+        font-weight: 700;
+        text-decoration: none;
+        border-radius: var(--radius-pill);
+        transition: filter 160ms ease;
+      }
+
+      .retry:hover,
+      .retry:focus-visible {
+        filter: brightness(1.08);
+        outline: 2px solid var(--primary-hover);
+        outline-offset: 3px;
+      }
+
+      .hint {
+        margin: 22px 0 0;
+        color: var(--text-dim);
+        font-size: 0.78rem;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <!-- Same Clap M geometry as index.html and web/public/favicon.svg. -->
+      <svg class="mark" viewBox="0 0 200 250" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M21.3 132.6 Q21.3 125.6 28.3 125.6 L90.4 125.6 L109.4 149.5 Q110.6 151.1 111.8 149.5 L130.9 125.6 L193 125.6 Q200 125.6 200 132.6 L200 243 Q200 250 193 250 L136.9 250 Q133.9 250 134.2 247 L137.9 212.7 Q138.1 210.7 136.9 212.3 L112.2 244.1 Q111 245.7 109.7 244.1 L84.1 212.3 Q82.8 210.7 83.1 212.7 L88.7 247 Q89.2 250 86.2 250 L28.3 250 Q21.3 250 21.3 243 Z" />
+        <path d="M36.7 53.5 Q41.5 50 43.6 55.6 L51.1 76.3 Q53.2 81.9 48.4 85.4 L18.6 107.1 Q13.8 110.6 11.7 105 L4.2 84.3 Q2.1 78.7 6.9 75.2 Z" />
+        <path d="M101.7 28.2 Q106.4 24.5 108.5 30.1 L118.1 55 Q120.2 60.6 115.5 64.4 L82.4 90.9 Q77.7 94.7 75.5 89.1 L66 64.1 Q63.8 58.5 68.5 54.8 Z" />
+        <path d="M159.7 4 Q164.9 1.1 167.6 6.5 L181.4 34 Q184.1 39.4 178.9 42.3 L143.5 62 Q138.3 64.9 135.6 59.5 L121.8 32 Q119.1 26.6 124.3 23.7 Z" />
+      </svg>
+      <div class="wordmark">MOVIEFLIX</div>
+      <h1>You're offline</h1>
+      <p>MovieFlix needs a connection to stream. Check your connection, then try again.</p>
+      <a class="retry" href="/">Retry</a>
+      <p class="hint">Downloaded titles and the app shell stay available offline.</p>
+    </main>
+  </body>
+</html>

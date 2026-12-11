@@ -15,8 +15,12 @@ import { initTelemetry, reportAppError } from './telemetry.js'
 import { initActivity } from './activity.js'
 import { initTvMode } from './tvMode.js'
 import { initTheme } from './theme.js'
+import { registerServiceWorker } from './sw-register.js'
 initTvMode()
 initTheme()
+// PWA offline shell (website only; PROD only; no-op inside the Capacitor
+// APK/TV shells). Logs only - it never reloads the page.
+registerServiceWorker()
 
 class ErrorBoundary extends Component {
   constructor(props) {

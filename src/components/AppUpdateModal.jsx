@@ -1,8 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Sparkles, X, CheckCircle2, Loader2 } from 'lucide-react';
 import { Browser } from '@capacitor/browser';
-import { reportFailure } from '../telemetry.js';
+import { reportFailure, reportInstallStarted } from '../telemetry.js';
 import '../styles/details.css';
+
+/** Installed versionCode from the native bridge, or 0 on the plain web. */
+function bridgeVersionCode() {
+  try {
+    const bridge = window.AndroidStreamBridge;
+    if (bridge && typeof bridge.getAppVersionCode === 'function') {
+      return parseInt(bridge.getAppVersionCode(), 10) || 0;
+    }
+  } catch (e) { /* bridge unavailable */ }
+  return 0;
+}
 
 export default function AppUpdateModal({
   updateInfo,
@@ -33,6 +44,9 @@ export default function AppUpdateModal({
         throw new Error('The update link is not from the official MovieFlix download server.');
       }
       const bridge = window.AndroidStreamBridge;
+      // Install outcome telemetry is only meaningful inside the packaged app
+      // (there is a bridge to report through); the plain website skips it.
+      const nativeContext = Boolean(bridge);
       const nativeInstallCapable = Boolean(
         bridge &&
         typeof bridge.startApkUpdate === 'function' &&
@@ -84,6 +98,19 @@ export default function AppUpdateModal({
             // after a package replace), the update check uses this to know
             // the app is current instead of nagging again.
             try { localStorage.setItem('vf_installed_version_code', String(updateInfo.versionCode || '')); } catch (e) {}
+            // The installer handoff just happened: report the start so the
+            // cancel rate (install_started vs install_outcome) is computable,
+            // and mirror the attempt for next-boot recovery. The native side
+            // reports the actual result (success / user cancel / failure).
+            if (nativeContext) {
+              reportInstallStarted({
+                channel: 'native',
+                fromVersionCode: bridgeVersionCode(),
+                toVersionCode: updateInfo.versionCode,
+                packageName: updateInfo.packageName,
+                canInstallApks: true
+              });
+            }
             setUpdateMessage('Update downloaded. Confirm the installation in the Android installer that just opened.');
           } else if (st.startsWith('error:')) {
             clearInterval(pollRef.current); pollRef.current = null;
@@ -96,7 +123,17 @@ export default function AppUpdateModal({
             // installer could not open (e.g. missing install permission on an
             // older build), offer the browser route so the user is never stuck.
             try {
-              Browser.open({ url: url.toString() }).catch(() => {});
+              Browser.open({ url: url.toString() }).then(() => {
+                if (nativeContext) {
+                  reportInstallStarted({
+                    channel: 'browser_fallback',
+                    fromVersionCode: bridgeVersionCode(),
+                    toVersionCode: updateInfo.versionCode,
+                    packageName: updateInfo.packageName,
+                    canInstallApks: false
+                  });
+                }
+              }).catch(() => {});
             } catch (e) { /* browser unavailable; the error message stands */ }
           }
         }, 400);
@@ -109,6 +146,18 @@ export default function AppUpdateModal({
       }
       setIsUpdating(false);
       setDownloadSuccess(true);
+      // Browser install path (this build cannot use the native installer):
+      // report the handoff and keep the attempt so the next launch can confirm
+      // success from the version change (F-48 auto-relaunch).
+      if (nativeContext) {
+        reportInstallStarted({
+          channel: 'browser',
+          fromVersionCode: bridgeVersionCode(),
+          toVersionCode: updateInfo.versionCode,
+          packageName: updateInfo.packageName,
+          canInstallApks: false
+        });
+      }
       setUpdateMessage('The official APK was opened in your browser. Finish the download and confirm installation there.');
     } catch (err) {
       console.error('Update error:', err);

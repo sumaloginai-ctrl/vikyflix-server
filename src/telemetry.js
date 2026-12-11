@@ -147,13 +147,18 @@ function enqueue(event) {
 export function reportFailure(fields) {
   try {
     if (typeof window === 'undefined' || !fields || !fields.cls) return;
-    const event = Object.assign({}, fields, {
+    const context = appContext();
+    const event = Object.assign({}, context, fields, {
       ts: new Date().toISOString(),
       sessionId,
       installId: getInstallId(),
       device: describeDevice(),
-      platform: fields.platform || platformName()
-    }, appContext());
+      platform: fields.platform || platformName(),
+      // Explicit fields win over the app context so an install event can name
+      // the version it was installing (the context names the running build).
+      appVersion: fields.appVersion || context.appVersion,
+      versionCode: fields.versionCode || context.versionCode
+    });
     enqueue(event);
   } catch (e) {
     /* never break the app for telemetry */
@@ -198,6 +203,261 @@ export function reportAppError(kind, detail, src) {
     detail,
     src: src || 'window'
   });
+}
+
+// ---------------------------------------------------------------------------
+// Android APK install telemetry (docs/telemetry.md stage 3)
+//
+// The native installer (MainActivity + InstallOutcomeStore) reports the exact
+// result - success / user cancel / blocked / parse or storage failure - through
+// a 'vf-install-outcome' CustomEvent, and persists the last result so the next
+// launch can report it after the install replaced this process. The pending
+// attempt is mirrored in localStorage because the browser install path (F-48
+// fallback) never reaches native code: on the next launch a version change is
+// the only success signal available for that channel.
+// ---------------------------------------------------------------------------
+const INSTALL_PENDING_KEY = 'vf_ota_pending_install_v1';
+const INSTALL_ACK_KEY = 'vf_ota_outcome_ack_v1';
+const INSTALL_UNKNOWN_AFTER_MS = 10 * 60 * 1000;
+
+function toVersionNumber(value) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function currentVersionCode() {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidStreamBridge : null;
+    if (bridge && typeof bridge.getAppVersionCode === 'function') {
+      return toVersionNumber(bridge.getAppVersionCode());
+    }
+  } catch (e) { /* bridge unavailable on web */ }
+  return 0;
+}
+
+function readLocalJson(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeLocalJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) { /* quota/private mode: drop the recovery copy */ }
+}
+
+function readInstallAck() {
+  try {
+    return localStorage.getItem(INSTALL_ACK_KEY) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function writeInstallAck(oid) {
+  try {
+    if (oid) localStorage.setItem(INSTALL_ACK_KEY, String(oid));
+  } catch (e) { /* ignore */ }
+}
+
+function clearInstallPending() {
+  try {
+    localStorage.removeItem(INSTALL_PENDING_KEY);
+  } catch (e) { /* ignore */ }
+}
+
+/** Strip control chars and filesystem/URL paths from a native message. */
+function cleanInstallMessage(value) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/(?:[A-Za-z]:\\|\/)[^\s"']*/g, '[path]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+function installOutcomeMessage(status, detail) {
+  const provided = cleanInstallMessage(detail && detail.message);
+  if (provided) return provided;
+  switch (status) {
+    case 'success': return 'Update installed';
+    case 'user_cancelled': return 'User cancelled the installation';
+    case 'aborted': return 'Installation was aborted';
+    case 'blocked': return 'Installation blocked by the system';
+    case 'failure': return 'Installation failed';
+    default: return 'Install result not received';
+  }
+}
+
+/** One install result -> install_outcome event (status + statusCode + version). */
+function reportInstallOutcome(detail, source) {
+  try {
+    if (!detail || !detail.status) return;
+    const status = String(detail.status).toLowerCase();
+    let code = detail.statusCode === undefined || detail.statusCode === null
+      ? ''
+      : String(detail.statusCode);
+    if (!code) code = status === 'unknown' ? 'no_result' : status;
+    const channel = detail.channel ? String(detail.channel).slice(0, 40) : 'unknown';
+    const legacy = detail.legacyStatusCode === undefined || detail.legacyStatusCode === null
+      ? ''
+      : String(detail.legacyStatusCode);
+    const toVersion = toVersionNumber(detail.versionCode);
+    const fromVersion = toVersionNumber(detail.fromVersionCode);
+    const elapsed = toVersionNumber(detail.elapsedMs);
+    reportFailure({
+      cls: 'install_outcome',
+      kind: status,
+      code,
+      msg: installOutcomeMessage(status, detail),
+      versionCode: toVersion || undefined,
+      detail: ('channel=' + channel + ';from=' + fromVersion + ';to=' + toVersion
+        + ';elapsedMs=' + elapsed + ';legacy=' + legacy + ';via=' + (source || 'native')).slice(0, 280),
+      src: source || 'native_bridge'
+    });
+  } catch (e) { /* never break the app for telemetry */ }
+}
+
+/**
+ * Report that the installer was launched (native PackageInstaller handoff or
+ * the browser fallback) and remember the attempt for next-boot recovery.
+ * Called from AppUpdateModal at the exact handoff branches.
+ */
+export function reportInstallStarted(info) {
+  try {
+    if (typeof window === 'undefined' || !info) return;
+    const channel = String(info.channel || 'native').slice(0, 32);
+    const toVersion = toVersionNumber(info.toVersionCode);
+    const fromVersion = toVersionNumber(info.fromVersionCode) || currentVersionCode();
+    const packageName = info.packageName ? String(info.packageName).slice(0, 60) : '';
+    writeLocalJson(INSTALL_PENDING_KEY, {
+      oid: 'start-' + Date.now().toString(36),
+      startedAt: Date.now(),
+      channel,
+      fromVersionCode: fromVersion,
+      toVersionCode: toVersion,
+      packageName
+    });
+    reportFailure({
+      cls: 'install_started',
+      kind: channel,
+      code: 'installer_launched',
+      msg: 'Installer handoff started',
+      versionCode: toVersion || undefined,
+      detail: ('channel=' + channel + ';from=' + fromVersion + ';to=' + toVersion
+        + ';canInstallApks=' + (info.canInstallApks === true ? 'true' : 'false')
+        + (packageName ? ';pkg=' + packageName : '')).slice(0, 280),
+      src: 'update_modal'
+    });
+  } catch (e) { /* never break the update flow for telemetry */ }
+}
+
+/** Deliver one native result exactly once (de-duped by the record oid). */
+function handleInstallOutcome(detail, source) {
+  try {
+    if (!detail || !detail.status) return;
+    const oid = detail.oid ? String(detail.oid) : '';
+    if (oid && oid === readInstallAck()) {
+      clearInstallPending();
+      return;
+    }
+    reportInstallOutcome(detail, source || 'native_bridge');
+    if (oid) writeInstallAck(oid);
+    // Clear the mirrored attempt only if it belongs to this result (it started
+    // before the outcome). A newer browser-path attempt keeps its marker so its
+    // own next-boot success/unknown inference is not swallowed.
+    const marker = readLocalJson(INSTALL_PENDING_KEY);
+    const outcomeAt = toVersionNumber(detail.timestamp);
+    if (!marker || !outcomeAt || !toVersionNumber(marker.startedAt)
+        || toVersionNumber(marker.startedAt) <= outcomeAt) {
+      clearInstallPending();
+    }
+  } catch (e) { /* ignore */ }
+}
+
+/** Boot-time recovery: native persisted result first, then the web mirror. */
+function flushInstallState() {
+  try {
+    if (typeof window === 'undefined') return;
+    let nativeOutcome = null;
+    const bridge = window.AndroidStreamBridge;
+    if (bridge && typeof bridge.getInstallOutcome === 'function') {
+      try {
+        const raw = bridge.getInstallOutcome();
+        if (raw && raw !== 'null' && raw.length > 2) nativeOutcome = JSON.parse(raw);
+      } catch (e) {
+        nativeOutcome = null;
+      }
+    }
+    if (nativeOutcome && nativeOutcome.status
+        && String(nativeOutcome.oid || '') !== readInstallAck()) {
+      handleInstallOutcome(nativeOutcome, 'native_boot');
+      return;
+    }
+    const pending = readLocalJson(INSTALL_PENDING_KEY);
+    if (!pending || !toVersionNumber(pending.startedAt)) return;
+    const target = toVersionNumber(pending.toVersionCode);
+    const current = currentVersionCode();
+    if (!current) return; // no version source here: keep the marker for the app
+    if (target && current >= target) {
+      const oid = 'boot-success-' + String(pending.oid || pending.startedAt);
+      if (oid !== readInstallAck()) {
+        reportInstallOutcome({
+          status: 'success',
+          statusCode: 0,
+          versionCode: target,
+          fromVersionCode: pending.fromVersionCode,
+          channel: pending.channel || 'web_boot',
+          message: 'Update installed (confirmed by version change on next launch)'
+        }, 'web_boot');
+        writeInstallAck(oid);
+      }
+      clearInstallPending();
+      return;
+    }
+    const age = Date.now() - toVersionNumber(pending.startedAt);
+    if (age > INSTALL_UNKNOWN_AFTER_MS) {
+      const oid = 'boot-unknown-' + String(pending.oid || pending.startedAt);
+      if (oid !== readInstallAck()) {
+        reportInstallOutcome({
+          status: 'unknown',
+          statusCode: -2,
+          versionCode: target,
+          fromVersionCode: pending.fromVersionCode,
+          channel: pending.channel || 'web_boot',
+          message: 'Install result not received'
+        }, 'web_boot');
+        writeInstallAck(oid);
+      }
+      clearInstallPending();
+    }
+  } catch (e) {
+    /* boot capture must never break the app */
+  }
+}
+
+function initInstallOutcomeCapture() {
+  try {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('vf-install-outcome', (event) => {
+      try {
+        handleInstallOutcome(event && event.detail, 'native_bridge');
+      } catch (e) { /* ignore */ }
+    });
+    flushInstallState();
+    // onCreate/onResume can persist a result a moment after the WebView boots;
+    // a second pass catches it without a reload (the oid ack de-dupes).
+    setTimeout(flushInstallState, 3000);
+  } catch (e) {
+    /* never block boot */
+  }
 }
 
 function removeBatch(batch) {
@@ -274,6 +534,8 @@ export function initTelemetry() {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flushTelemetry();
     });
+
+    initInstallOutcomeCapture();
 
     setInterval(flushTelemetry, FLUSH_MS);
     setTimeout(flushTelemetry, 4000);

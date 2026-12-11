@@ -1,0 +1,122 @@
+/* ==========================================================================
+   VIKYFLIX — CAST CONTROL
+   --------------------------------------------------------------------------
+   The RemotePlayback "cast" button (src/components/CastButton.jsx) and its
+   inline failure message. Loaded only from that component.
+
+   The button joins the player's existing 44px control rows and therefore
+   carries the shared `ctrl-icon-btn` class; player.css already gives that the
+   correct pill, hover, active and focus treatment. This file adds only:
+     1. a standalone-safe base (same idiom) so the control still looks right
+        outside the player surface,
+     2. the casting (active) tint,
+     3. the minimal inline toast used when the host does not pass a toast
+        callback,
+     4. reduced-motion compliance.
+   All colour/radius/motion values come from aurora.css tokens; nothing here
+   introduces a second visual language and both themes flip automatically.
+   ========================================================================== */
+
+.cast-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Standalone-safe base, mirroring the player's .ctrl-icon-btn idiom. Inside
+   .pro-player-root the existing player.css rule (higher specificity) wins, so
+   the player never changes. */
+.cast-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  color: var(--text-main, #ffffff);
+  cursor: pointer;
+  transition: background-color var(--dur-fast, 160ms) linear, color var(--dur-fast, 160ms) linear,
+    transform var(--dur-fast, 160ms) var(--ease-out, ease-out);
+}
+
+.cast-btn:hover {
+  background: var(--bg-glass, rgba(127, 127, 127, 0.14));
+}
+
+.cast-btn:active {
+  transform: scale(0.93);
+}
+
+.cast-btn:focus-visible {
+  outline: 2px solid var(--primary, #ff4d6d);
+  outline-offset: 2px;
+}
+
+/* Casting now (connecting or connected): the ember active tint, same as every
+   other active control in the player. */
+.cast-btn.is-casting,
+.cast-btn.active {
+  color: var(--primary, #ff4d6d);
+}
+
+.cast-btn.is-casting {
+  background: var(--primary-glow, rgba(255, 77, 109, 0.28));
+}
+
+/* Minimal inline failure message (only when the host passes no onToast).
+   Anchored above the button, matching the player's toast pill language. */
+.cast-toast {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0.42rem 0.85rem;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-glass-strong, rgba(6, 7, 12, 0.94));
+  color: var(--text-main, #ffffff);
+  font-size: var(--fs-meta, 0.8rem);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: var(--shadow-raised, 0 18px 46px rgba(0, 0, 0, 0.5));
+  pointer-events: none;
+  animation: cast-toast-in var(--dur-base, 280ms) var(--ease-out, ease-out) both;
+}
+
+@keyframes cast-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+/* Inside the immersive player the surface is always the dark achromatic set —
+   use the player's own glass/ink locals so the message matches .view-mode-toast
+   instead of picking up the light-theme tokens. */
+.pro-player-root .cast-toast {
+  border-color: var(--ply-line, rgba(255, 255, 255, 0.16));
+  background: var(--ply-glass, rgba(10, 12, 20, 0.94));
+  color: var(--ply-ink, #ffffff);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cast-btn,
+  .cast-toast {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

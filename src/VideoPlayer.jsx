@@ -36,7 +36,8 @@ import {
   SkipBack,
   SkipForward,
   TriangleAlert,
-  Clapperboard
+  Clapperboard,
+  Timer
 } from 'lucide-react';
 
 import { API_BASE } from './config';
@@ -46,6 +47,8 @@ import { reportPlay, reportPlayEnd, reportPlayProgress } from './activity.js';
 import { cleanCatalogTitle as cleanPlayTitle } from './onlineLibrary';
 import { getMediaPoster } from './utils/mediaUtils';
 import './styles/player.css';
+import { attach } from './cast';
+import CastButton from './components/CastButton';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const SEEK_STEP = 10;
@@ -98,6 +101,111 @@ const ONLINE_QUALITY_OPTIONS = [
   { id: '480', label: '480p (SD)', tag: '480p' },
   { id: '360', label: '360p', tag: '360p' }
 ];
+
+// ---------------------------------------------------------------------------
+// Player quality-of-life features (2.11.5)
+//  1. subtitle language memory — remember the last language the user picked
+//     and auto-select it on the next title
+//  2. sleep timer — per-session, never persisted
+//  3. up next — last-30s prompt + auto-advance for series episodes
+// The only thing that persists is the subtitle preference; it stays
+// device-local like the other `vikyflix_*` keys and is never sent anywhere.
+// ---------------------------------------------------------------------------
+const SUB_LANG_STORAGE_KEY = 'vikyflix_subtitle_lang';
+const SUB_MODE_STORAGE_KEY = 'vikyflix_subtitle_mode';
+
+// Canonical language keys for a subtitle track label. The first alias that
+// appears as a WHOLE word wins: "English (Online)" -> "english",
+// "English [CC]" -> "english", "Hin" -> "hindi". The key is what crosses
+// titles — display labels differ per source, the language does not. Unknown
+// labels fall back to a normalised version of their own text, so an exact
+// repeated label still matches.
+const SUBTITLE_LANGUAGE_ALIASES = [
+  ['english', ['english', 'eng', 'en']],
+  ['hindi', ['hindi', 'hin', 'hi']],
+  ['tamil', ['tamil', 'tam', 'ta']],
+  ['telugu', ['telugu', 'tel', 'te']],
+  ['malayalam', ['malayalam', 'mal', 'ml']],
+  ['kannada', ['kannada', 'kan', 'kn']],
+  ['bengali', ['bengali', 'ben', 'bn']],
+  ['marathi', ['marathi', 'mar', 'mr']],
+  ['punjabi', ['punjabi', 'pan', 'pa']],
+  ['urdu', ['urdu', 'urd', 'ur']],
+  ['spanish', ['spanish', 'spa', 'es']],
+  ['french', ['french', 'fre', 'fra', 'fr']],
+  ['german', ['german', 'ger', 'deu', 'de']],
+  ['italian', ['italian', 'ita', 'it']],
+  ['russian', ['russian', 'rus', 'ru']],
+  ['arabic', ['arabic', 'ara', 'ar']],
+  ['turkish', ['turkish', 'tur', 'tr']],
+  ['portuguese', ['portuguese', 'por', 'pt']],
+  ['korean', ['korean', 'kor', 'ko']],
+  ['japanese', ['japanese', 'jpn', 'ja']],
+  ['chinese', ['chinese', 'zho', 'chi', 'zh']],
+  ['indonesian', ['indonesian', 'ind', 'id']],
+  ['vietnamese', ['vietnamese', 'vie', 'vi']],
+  ['thai', ['thai', 'tha', 'th']],
+  ['dutch', ['dutch', 'dut', 'nld', 'nl']],
+  ['polish', ['polish', 'pol', 'pl']],
+  ['swedish', ['swedish', 'swe', 'sv']],
+  ['norwegian', ['norwegian', 'nor', 'no']],
+  ['danish', ['danish', 'dan', 'da']]
+];
+
+const isAsciiLetter = (ch) => ch >= 'a' && ch <= 'z';
+
+function subtitleLanguageKey(label) {
+  const raw = String(label || '').toLowerCase().trim();
+  if (!raw) return '';
+  for (let i = 0; i < SUBTITLE_LANGUAGE_ALIASES.length; i++) {
+    const key = SUBTITLE_LANGUAGE_ALIASES[i][0];
+    const aliases = SUBTITLE_LANGUAGE_ALIASES[i][1];
+    for (let j = 0; j < aliases.length; j++) {
+      const alias = aliases[j];
+      let from = raw.indexOf(alias);
+      while (from !== -1) {
+        const before = from === 0 ? '' : raw.charAt(from - 1);
+        const after = raw.charAt(from + alias.length);
+        if (!isAsciiLetter(before) && !isAsciiLetter(after)) return key;
+        from = raw.indexOf(alias, from + 1);
+      }
+    }
+  }
+  return raw
+    .replace(/\((online|sdh|cc|forced|dub|dubbed|subtitles?)\)/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function subtitleLanguageLabel(key) {
+  if (!key) return '';
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+function readSubtitlePreference() {
+  try {
+    const lang = localStorage.getItem(SUB_LANG_STORAGE_KEY) || '';
+    const rawMode = localStorage.getItem(SUB_MODE_STORAGE_KEY);
+    return { lang, mode: rawMode === 'off' ? 'off' : rawMode === 'on' ? 'on' : '' };
+  } catch (e) {
+    return { lang: '', mode: '' };
+  }
+}
+
+function persistSubtitlePreference(langKey, mode) {
+  try {
+    if (langKey) localStorage.setItem(SUB_LANG_STORAGE_KEY, langKey);
+    if (mode === 'on' || mode === 'off') localStorage.setItem(SUB_MODE_STORAGE_KEY, mode);
+  } catch (e) {}
+}
+
+// Sleep timer options — session only (the brief forbids persisting this).
+const SLEEP_TIMER_MINUTES = [15, 30, 45, 60];
+
+// Up next: show the prompt inside the last 30s, then give the viewer a 10s
+// window with Play next / Cancel before auto-advancing.
+const UP_NEXT_WINDOW_SECONDS = 30;
+const UP_NEXT_COUNTDOWN_SECONDS = 10;
 
 // ---------------------------------------------------------------------------
 // ERR-5 dead-id guard (docs/error-register.md): clients kept probing stale
@@ -194,6 +302,35 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   });
   const [activeSubtitle, setActiveSubtitle] = useState({ type: 'none', label: 'Off' });
   const [customSubtitles, setCustomSubtitles] = useState([]);
+
+  // ---- Feature 1: subtitle language memory ------------------------------
+  // The last language the user actively picked, plus whether they explicitly
+  // set subtitles Off. Read once from device storage; the ref mirror keeps the
+  // auto-select effect and the menu handlers in sync without re-binding.
+  const [subtitlePref, setSubtitlePref] = useState(readSubtitlePreference);
+  const subtitlePrefRef = useRef(subtitlePref);
+  // True once the user explicitly picked a track / Off in THIS title or
+  // episode — an explicit pick always outranks the remembered default.
+  const subtitleUserPickedRef = useRef(false);
+  // The title/episode key the remembered language was already applied to.
+  const subtitleAutoAppliedRef = useRef('');
+
+  // ---- Feature 2: sleep timer (session only) ----------------------------
+  // null = off; { mode: 'minutes', minutes, endsAt } or { mode: 'episode' }.
+  const [sleepTimer, setSleepTimer] = useState(null);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
+  // True right after the timer stopped playback. Suppresses the Up Next prompt
+  // until the viewer deliberately resumes playing (Feature 3 must never pop a
+  // frozen auto-advance card onto a sleep-stopped video).
+  const [sleepExpired, setSleepExpired] = useState(false);
+  const sleepTimerRef = useRef(null);
+  const sleepFinishedRef = useRef(false);
+  const sleepToastTimeoutRef = useRef(null);
+
+  // ---- Feature 3: up next ----------------------------------------------
+  const [upNextRemainingSec, setUpNextRemainingSec] = useState(UP_NEXT_COUNTDOWN_SECONDS);
+  const [upNextCancelledFor, setUpNextCancelledFor] = useState('');
+  const upNextAdvanceGuardRef = useRef(false);
 
   // Modals & Menus
   const [showOnlineSubModal, setShowOnlineSubModal] = useState(false);
@@ -431,6 +568,18 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     };
   }, []);
 
+  // ---- Cast (RemotePlayback) — CSP-safe, no Cast SDK ----------------------
+  // <CastButton> owns prompt/state; this effect is the wiring contract: when a
+  // remote device takes over, pause the local element (no double audio).
+  // pause() fires the existing onPause handler, which syncs isPlaying/PiP.
+  useEffect(() => {
+    const cast = attach(videoRef.current);
+    const off = cast.onchange((state) => {
+      if (state === 'connected') videoRef.current?.pause();
+    });
+    return () => { off(); cast.destroy(); };
+  }, []);
+
   // Persistent subtitles: downloaded/imported tracks survive leaving the
   // player (and app restarts). Stored per title — and per episode for
   // series, so switching episodes swaps in that episode's saved set.
@@ -448,6 +597,61 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         : prev
     );
   }, [subtitleStoreKey]);
+
+  // ---- Feature 1: subtitle language memory ------------------------------
+  // Keep the ref mirror current (the auto-select effect below runs on title /
+  // episode / track-list changes and must read the latest remembered value).
+  useEffect(() => {
+    subtitlePrefRef.current = subtitlePref;
+  }, [subtitlePref]);
+
+  // Persist an explicit subtitle pick. `mode: 'off'` records the off flag but
+  // keeps the language: the next title must not switch subtitles on by itself,
+  // while a later manual pick can still reuse the remembered language.
+  const rememberSubtitleChoice = useCallback((label, mode) => {
+    const langKey = label ? subtitleLanguageKey(label) : '';
+    const next = {
+      lang: langKey || subtitlePrefRef.current.lang || '',
+      mode: mode === 'off' ? 'off' : 'on'
+    };
+    subtitlePrefRef.current = next;
+    setSubtitlePref(next);
+    persistSubtitlePreference(next.lang, next.mode);
+  }, []);
+
+  // A new title / episode resets the "user already picked here" latch so the
+  // remembered default may apply again.
+  useEffect(() => {
+    subtitleUserPickedRef.current = false;
+  }, [subtitleStoreKey]);
+
+  // Auto-select the remembered language when this title/episode has a track in
+  // it. Never overrides an explicit pick in this title, and never runs when the
+  // user explicitly set subtitles off (vikyflix_subtitle_mode = 'off').
+  // Embedded tracks win over saved custom tracks (the stream's own track is
+  // the canonical edition); custom tracks cover imported / downloaded files
+  // revived from the per-title subtitle store.
+  useEffect(() => {
+    const pref = subtitlePrefRef.current;
+    if (pref.mode !== 'on' || !pref.lang) return;
+    if (subtitleUserPickedRef.current) return;
+    if (subtitleAutoAppliedRef.current === subtitleStoreKey) return;
+    const embedded = movieDetails?.tracks?.subtitleTracks || [];
+    for (let i = 0; i < embedded.length; i++) {
+      if (subtitleLanguageKey(embedded[i].label) === pref.lang) {
+        subtitleAutoAppliedRef.current = subtitleStoreKey;
+        setActiveSubtitle({ type: 'embedded', index: embedded[i].index, label: embedded[i].label });
+        return;
+      }
+    }
+    for (let i = 0; i < customSubtitles.length; i++) {
+      if (subtitleLanguageKey(customSubtitles[i].label) === pref.lang) {
+        subtitleAutoAppliedRef.current = subtitleStoreKey;
+        setActiveSubtitle(customSubtitles[i]);
+        return;
+      }
+    }
+  }, [subtitleStoreKey, movieDetails, customSubtitles, subtitlePref]);
 
   // Immersive playback: hide the Android status bar (wifi / data icons) and
   // enter fullscreen the moment the player opens. Everything is restored when
@@ -642,6 +846,95 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     setShowControls(true);
     armControlsTimeout();
   }, [armControlsTimeout]);
+
+  // ---- Feature 2: sleep timer -------------------------------------------
+  // Session-only deadline; the 1s interval only reads the clock, so a
+  // throttled/backgrounded tab still expires on its first tick after waking.
+  // Nothing is persisted and every timer below is cleared on unmount.
+  const flashSleepToast = useCallback((message) => {
+    if (sleepToastTimeoutRef.current) clearTimeout(sleepToastTimeoutRef.current);
+    setViewToast(message);
+    sleepToastTimeoutRef.current = setTimeout(() => {
+      sleepToastTimeoutRef.current = null;
+      setViewToast(null);
+    }, 2400);
+  }, []);
+
+  // Pause playback and end the watch session through the SAME idempotent path
+  // the unmount / pagehide hooks use (endWatchSession nulls the session before
+  // reporting, so the later unmount can never queue a second play_end).
+  const stopForSleepTimer = useCallback(() => {
+    const video = videoRef.current;
+    if (video && !video.paused) {
+      try { video.pause(); } catch (e) {}
+    }
+    setIsPlaying(false);
+    pauseTimestampRef.current = Date.now();
+    try { if (endWatchSessionRef.current) endWatchSessionRef.current(); } catch (e) {}
+    setSleepTimer(null);
+    sleepTimerRef.current = null;
+    setSleepRemainingSec(0);
+    setSleepExpired(true);
+    triggerShowControls();
+  }, [triggerShowControls]);
+
+  const clearSleepTimer = useCallback(() => {
+    setSleepTimer(null);
+    sleepTimerRef.current = null;
+    setSleepRemainingSec(0);
+    sleepFinishedRef.current = false;
+  }, []);
+
+  const chooseSleepTimer = useCallback((value) => {
+    // A fresh choice re-arms the player: the previous expiry (if any) must not
+    // keep suppressing the Up Next prompt.
+    setSleepExpired(false);
+    if (value === 'off') {
+      clearSleepTimer();
+      flashSleepToast('Sleep timer off');
+    } else if (value === 'episode') {
+      sleepFinishedRef.current = false;
+      const next = { mode: 'episode' };
+      sleepTimerRef.current = next;
+      setSleepTimer(next);
+      setSleepRemainingSec(0);
+      flashSleepToast('Sleep timer: end of episode');
+    } else {
+      const minutes = Number(value);
+      if (!minutes || minutes < 1) return;
+      sleepFinishedRef.current = false;
+      const next = { mode: 'minutes', minutes, endsAt: Date.now() + minutes * 60000 };
+      sleepTimerRef.current = next;
+      setSleepTimer(next);
+      setSleepRemainingSec(minutes * 60);
+      flashSleepToast(`Sleep timer: ${minutes} min`);
+    }
+    setShowQualityMenu(false);
+    triggerShowControls();
+  }, [clearSleepTimer, flashSleepToast, triggerShowControls]);
+
+  // Expiry tick. Only armed for a minutes-based timer; the guard makes expiry
+  // run exactly once even if a stale tick races the state clear.
+  useEffect(() => {
+    if (!sleepTimer || sleepTimer.mode !== 'minutes') return undefined;
+    const endsAt = sleepTimer.endsAt;
+    const tick = () => {
+      const left = endsAt - Date.now();
+      if (left <= 0) {
+        setSleepRemainingSec(0);
+        if (!sleepFinishedRef.current) {
+          sleepFinishedRef.current = true;
+          stopForSleepTimer();
+          flashSleepToast('Sleep timer ended');
+        }
+        return;
+      }
+      setSleepRemainingSec(Math.ceil(left / 1000));
+    };
+    tick();
+    const intervalId = setInterval(tick, 1000);
+    return () => clearInterval(intervalId);
+  }, [sleepTimer, stopForSleepTimer, flashSleepToast]);
 
   // ---- native Android PiP (task-20, web/android/PIP_NOTES.md) -----------
   // The mobile APK injects window.VFPipNative; browsers, the TV flavor and
@@ -1511,6 +1804,9 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (hudTimeoutRef.current) clearTimeout(hudTimeoutRef.current);
+      // Feature 2 — the sleep-timer toast owns its own timeout; clear it too so
+      // closing the player can never leave a timer behind.
+      if (sleepToastTimeoutRef.current) clearTimeout(sleepToastTimeoutRef.current);
     };
   }, []);
 
@@ -1565,7 +1861,8 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       e.target.closest('.online-sub-modal-card') ||
       e.target.closest('.gesture-hud-card') ||
       e.target.closest('.unmute-banner-pill') ||
-      e.target.closest('.center-transport-overlay')
+      e.target.closest('.center-transport-overlay') ||
+      e.target.closest('.ply-upnext-card')
     ) {
       return;
     }
@@ -1585,7 +1882,8 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       e.target.closest('.floating-menu') ||
       e.target.closest('.online-sub-modal-card') ||
       e.target.closest('.unmute-banner-pill') ||
-      e.target.closest('.center-transport-overlay')
+      e.target.closest('.center-transport-overlay') ||
+      e.target.closest('.ply-upnext-card')
     ) {
       return;
     }
@@ -1614,7 +1912,8 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       e.target.closest('.floating-menu') ||
       e.target.closest('.online-sub-modal-card') ||
       e.target.closest('.unmute-banner-pill') ||
-      e.target.closest('.center-transport-overlay')
+      e.target.closest('.center-transport-overlay') ||
+      e.target.closest('.ply-upnext-card')
     ) {
       touchStartRef.current.isGestureActive = false;
       return;
@@ -1754,7 +2053,8 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       e.target.closest('.floating-menu') ||
       e.target.closest('.online-sub-modal-card') ||
       e.target.closest('.unmute-banner-pill') ||
-      e.target.closest('.center-transport-overlay')
+      e.target.closest('.center-transport-overlay') ||
+      e.target.closest('.ply-upnext-card')
     ) {
       return;
     }
@@ -2175,6 +2475,8 @@ const ISO_LANG_MAP = {
           const newTrack = { type: 'custom', url: blobUrl, label, _storedId: stored?.id };
           setCustomSubtitles(prev => [...prev, newTrack]);
           setActiveSubtitle(newTrack);
+          subtitleUserPickedRef.current = true;
+          rememberSubtitleChoice(label, 'on');
           closeAllMenus();
           setViewToast(`Imported: ${label}`);
           setTimeout(() => setViewToast(null), 1500);
@@ -2271,6 +2573,8 @@ const ISO_LANG_MAP = {
             const newTrack = { type: 'custom', url: blobUrl, label, _storedId: stored?.id };
             setCustomSubtitles(prev => [...prev, newTrack]);
             setActiveSubtitle(newTrack);
+            subtitleUserPickedRef.current = true;
+            rememberSubtitleChoice(label, 'on');
             setShowOnlineSubModal(false);
             setViewToast(`Subtitle Activated: ${sub.lang}`);
             setTimeout(() => setViewToast(null), 1500);
@@ -2316,6 +2620,8 @@ const ISO_LANG_MAP = {
         const newTrack = { type: 'custom', url: vttUrl, label, _storedId: storedId };
         setCustomSubtitles(prev => [...prev, newTrack]);
         setActiveSubtitle(newTrack);
+        subtitleUserPickedRef.current = true;
+        rememberSubtitleChoice(label, 'on');
         setShowOnlineSubModal(false);
         setViewToast(`Subtitle Activated: ${sub.lang}`);
         setTimeout(() => setViewToast(null), 1500);
@@ -2359,6 +2665,91 @@ const ISO_LANG_MAP = {
     : (media.duration && media.duration > 60)
     ? media.duration
     : duration;
+
+  // ---- Feature 3: up next + auto-advance --------------------------------
+  // The prompt appears only in the last ~30s of a series episode whose episode
+  // map (server-maintained, already used by the prev/next transport) has a
+  // real next entry. It is independent of the auto-hiding chrome — the viewer
+  // must see it while the bars are hidden — and player.css keeps it above the
+  // bottom bar, inside the safe areas, clear of the scrubber and the transport
+  // buttons. No prompt for movies, no prompt without a next episode.
+  const upNextEpisodeKey = `${String(media.id || '')}:${activeSeasonNumber || 0}:${activeEpisodeNumber || 0}`;
+  const secondsLeftInEpisode = fullMovieDuration > 0 ? fullMovieDuration - currentTime : Infinity;
+  const sleepEndOfEpisodeActive = Boolean(sleepTimer && sleepTimer.mode === 'episode');
+  const upNextShouldShow = Boolean(
+    isSeriesShow &&
+      nextEpisode &&
+      !miniActive &&
+      !pipActive &&
+      !titleUnavailable &&
+      !streamError &&
+      !sleepEndOfEpisodeActive &&
+      !sleepExpired &&
+      currentTime > 0 &&
+      fullMovieDuration > 0 &&
+      secondsLeftInEpisode > 0.25 &&
+      secondsLeftInEpisode <= UP_NEXT_WINDOW_SECONDS &&
+      upNextCancelledFor !== upNextEpisodeKey
+  );
+
+  // Latest values for the countdown closure: the window effect must not restart
+  // just because the episode list object was re-created.
+  const nextEpisodeRef = useRef(null);
+  const switchEpisodeRef = useRef(null);
+  useEffect(() => {
+    nextEpisodeRef.current = nextEpisode;
+    switchEpisodeRef.current = switchEpisode;
+  });
+
+  // One 1s countdown per visible window. Pausing freezes it (the tick skips
+  // while the video is not genuinely playing); reaching zero auto-advances
+  // through the EXISTING episode switch the transport's Next button uses.
+  useEffect(() => {
+    if (!upNextShouldShow) return undefined;
+    upNextAdvanceGuardRef.current = false;
+    let remaining = UP_NEXT_COUNTDOWN_SECONDS;
+    setUpNextRemainingSec(remaining);
+    const intervalId = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || video.seeking || video.readyState < 2) return;
+      remaining -= 1;
+      setUpNextRemainingSec(remaining > 0 ? remaining : 0);
+      if (remaining <= 0) {
+        clearInterval(intervalId);
+        const entry = nextEpisodeRef.current;
+        if (!upNextAdvanceGuardRef.current && entry && switchEpisodeRef.current) {
+          upNextAdvanceGuardRef.current = true;
+          switchEpisodeRef.current(entry);
+        }
+      }
+    }, 1000);
+    return () => clearInterval(intervalId);
+  }, [upNextShouldShow, upNextEpisodeKey]);
+
+  const playNextEpisode = useCallback(() => {
+    if (!nextEpisode) return;
+    upNextAdvanceGuardRef.current = true;
+    switchEpisode(nextEpisode);
+  }, [nextEpisode, switchEpisode]);
+
+  // Cancel applies to THIS episode only; the next episode gets its own prompt.
+  const cancelUpNext = useCallback(() => {
+    upNextAdvanceGuardRef.current = true;
+    setUpNextCancelledFor(upNextEpisodeKey);
+    setUpNextRemainingSec(UP_NEXT_COUNTDOWN_SECONDS);
+    triggerShowControls();
+  }, [upNextEpisodeKey, triggerShowControls]);
+
+  // Local series episodes carry a real title; online episodes only have their
+  // season/episode numbers from the server episode map.
+  const upNextEpisodeTitle = nextEpisode
+    ? (nextEpisode.title && nextEpisode.title !== 'Episode'
+        ? cleanPlayTitle(nextEpisode.title)
+        : `Episode ${nextEpisode.episode ?? nextEpisode.episodeNumber ?? ''}`)
+    : '';
+  const upNextEpisodeChip = nextEpisode
+    ? `S${nextEpisode.season ?? nextEpisode.seasonNumber ?? 1} · E${nextEpisode.episode ?? nextEpisode.episodeNumber ?? ''}`
+    : '';
 
   const audioTracks = movieDetails?.tracks?.audioTracks || [];
   // MovieBox dub editions ("[Hindi]" / "(English)") surface through the same
@@ -2563,6 +2954,52 @@ const ISO_LANG_MAP = {
         </div>
       )}
 
+      {/* Feature 3 — Up Next. Shown in the last ~30s of a series episode; a
+          10s countdown then auto-advances unless cancelled. It is layered
+          above the auto-hiding chrome so it stays readable with the bars
+          hidden, and player.css positions it above the bottom bar, inside the
+          safe areas, clear of the scrubber and the transport buttons. */}
+      {upNextShouldShow && (
+        <div className="ply-upnext-card" role="region" aria-label="Up next">
+          <div className="ply-upnext-head">
+            <span className="ply-upnext-eyebrow">Up next</span>
+            <span className="ply-upnext-ep">{upNextEpisodeChip}</span>
+          </div>
+          <p className="ply-upnext-title">{upNextEpisodeTitle}</p>
+          <div className="ply-upnext-bar" aria-hidden="true">
+            <span
+              className="ply-upnext-bar-fill"
+              style={{ transform: `scaleX(${Math.max(0, Math.min(UP_NEXT_COUNTDOWN_SECONDS, upNextRemainingSec)) / UP_NEXT_COUNTDOWN_SECONDS})` }}
+            />
+          </div>
+          <div className="ply-upnext-actions">
+            <button
+              type="button"
+              className="ply-upnext-play"
+              aria-label="Play next episode"
+              onClick={(e) => {
+                e.stopPropagation();
+                playNextEpisode();
+              }}
+            >
+              <Play size={16} fill="currentColor" />
+              <span>Play next</span>
+            </button>
+            <button
+              type="button"
+              className="ply-upnext-cancel"
+              onClick={(e) => {
+                e.stopPropagation();
+                cancelUpNext();
+              }}
+            >
+              <span>Cancel</span>
+            </button>
+            <span className="ply-upnext-count">{upNextRemainingSec}s</span>
+          </div>
+        </div>
+      )}
+
       {/* Unmute Pill when Autoplaying Muted — hidden in native PiP mode */}
       {isMuted && isPlaying && !loading && !pipActive && (
         <button
@@ -2652,6 +3089,8 @@ const ISO_LANG_MAP = {
           setLoading(false);
           setStreamError(null);
           setIsPlaying(true);
+          // Deliberate resume after a sleep-timer stop re-arms Up Next.
+          setSleepExpired(false);
           beginWatchSession();
           // Native PiP: playback is live — arm the Home-button auto-PiP.
           setPipPlaybackActive(true);
@@ -2666,6 +3105,13 @@ const ISO_LANG_MAP = {
           setIsPlaying(false);
           endWatchSession();
           setPipPlaybackActive(false);
+          // Feature 2 — an "End of episode" sleep timer fires here: stop at the
+          // end of this episode instead of showing/advancing Up Next.
+          if (sleepTimerRef.current && sleepTimerRef.current.mode === 'episode' && !sleepFinishedRef.current) {
+            sleepFinishedRef.current = true;
+            stopForSleepTimer();
+            flashSleepToast('Sleep timer ended');
+          }
         }}
         onError={() => {
           // Native PiP: first statement on purpose — every early return below
@@ -2851,6 +3297,21 @@ const ISO_LANG_MAP = {
                 <span className="ply-episode-chip">S{activeSeasonNumber} · E{activeEpisodeNumber}</span>
               )}
               <span className="top-quality-chip">{qualityTag}</span>
+              {/* Feature 2 — subtle sleep-timer countdown ("45m", "0:30" in the
+                  last minute). Chip only; the timer is set from the settings
+                  menu, so there is no extra top-bar control on a phone. */}
+              {sleepTimer && (
+                <span className="ply-sleep-chip" title="Sleep timer active">
+                  <Timer size={11} />
+                  <span>
+                    {sleepTimer.mode === 'episode'
+                      ? 'End of ep.'
+                      : sleepRemainingSec >= 60
+                      ? `${Math.ceil(sleepRemainingSec / 60)}m`
+                      : formatTime(Math.max(1, sleepRemainingSec))}
+                  </span>
+                </span>
+              )}
               {media.year && <span>• {media.year}</span>}
               {media.category && <span>• {media.category}</span>}
             </div>
@@ -2980,6 +3441,41 @@ const ISO_LANG_MAP = {
                     </button>
                   );
                 })}
+
+                {/* Feature 2 — the sleep timer lives in this settings menu so
+                    the phone top bar gains no extra icon (no added clutter).
+                    Options are compact 44px pills in a 2-column grid. */}
+                <div className="ply-sleep-section">
+                  <div className="menu-title">Sleep Timer</div>
+                  <div className="ply-sleep-grid" role="group" aria-label="Sleep timer">
+                    <button
+                      type="button"
+                      className={`ply-sleep-option ${!sleepTimer ? 'is-selected' : ''}`}
+                      onClick={() => chooseSleepTimer('off')}
+                    >
+                      Off
+                    </button>
+                    {SLEEP_TIMER_MINUTES.map((minutes) => (
+                      <button
+                        key={minutes}
+                        type="button"
+                        className={`ply-sleep-option ${sleepTimer?.mode === 'minutes' && sleepTimer.minutes === minutes ? 'is-selected' : ''}`}
+                        onClick={() => chooseSleepTimer(minutes)}
+                      >
+                        {minutes} min
+                      </button>
+                    ))}
+                    {isSeriesShow && (
+                      <button
+                        type="button"
+                        className={`ply-sleep-option ply-sleep-option-wide ${sleepTimer?.mode === 'episode' ? 'is-selected' : ''}`}
+                        onClick={() => chooseSleepTimer('episode')}
+                      >
+                        End of episode
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -3048,6 +3544,18 @@ const ISO_LANG_MAP = {
               <div className="floating-menu subtitle-menu" role="menu">
                 <div className="menu-title">Subtitles</div>
 
+                {/* Feature 1 — the remembered default, shown as a quiet state
+                    line so the auto-selection on other titles is explainable. */}
+                {subtitlePref.lang && (
+                  <div className="ply-sub-remember">
+                    <Subtitles size={12} />
+                    <span>
+                      Subtitles: {subtitleLanguageLabel(subtitlePref.lang)}
+                      {subtitlePref.mode === 'off' ? ' (off)' : ''}
+                    </span>
+                  </div>
+                )}
+
                 <div className="sub-menu-actions">
                   <button
                     className="sub-action-pill"
@@ -3076,6 +3584,8 @@ const ISO_LANG_MAP = {
                     <button
                       className={`menu-option ${activeSubtitle.type === 'none' ? 'selected' : ''}`}
                       onClick={() => {
+                        subtitleUserPickedRef.current = true;
+                        rememberSubtitleChoice(null, 'off');
                         setActiveSubtitle({ type: 'none', label: 'Off' });
                         setShowSubtitleMenu(false);
                         triggerShowControls();
@@ -3093,6 +3603,8 @@ const ISO_LANG_MAP = {
                         key={sub.index}
                         className={`menu-option ${activeSubtitle.type === 'embedded' && activeSubtitle.index === sub.index ? 'selected' : ''}`}
                         onClick={() => {
+                          subtitleUserPickedRef.current = true;
+                          rememberSubtitleChoice(sub.label, 'on');
                           setActiveSubtitle({ type: 'embedded', index: sub.index, label: sub.label });
                           setShowSubtitleMenu(false);
                           triggerShowControls();
@@ -3111,6 +3623,8 @@ const ISO_LANG_MAP = {
                         key={cs._storedId || idx}
                         className={`menu-option with-delete ${activeSubtitle.type === 'custom' && activeSubtitle.url === cs.url ? 'selected' : ''}`}
                         onClick={() => {
+                          subtitleUserPickedRef.current = true;
+                          rememberSubtitleChoice(cs.label, 'on');
                           setActiveSubtitle(cs);
                           setShowSubtitleMenu(false);
                           triggerShowControls();
@@ -3254,6 +3768,11 @@ const ISO_LANG_MAP = {
                 aria-label="Volume slider"
               />
             </div>
+
+            {/* Cast (RemotePlayback) — renders only when the browser supports
+                remote playback and a target looks available; hidden in mini
+                mode (the corner window is a local preview). */}
+            {!miniActive && <CastButton videoRef={videoRef} />}
 
             {/* Miniplayer — the ONE visible picture control on the phone.
                 In-app minimize (also swipe-down on the player surface).

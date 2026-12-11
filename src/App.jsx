@@ -9,6 +9,10 @@ import './App.css';
 // before the first shelf could appear. An idle-time warm-up below means
 // pressing Play normally does not wait for it.
 const VideoPlayer = React.lazy(() => import('./VideoPlayer'));
+// Offline library (download engine + Downloads screen) is its own on-demand
+// bundle: nothing on boot pays for storage code, and the engine stays out of
+// the player chunk. Entry point: the My List header (44px Downloads button).
+const DownloadsView = React.lazy(() => import('./components/DownloadsView'));
 import Navbar from './components/Navbar';
 import BottomNav from './components/BottomNav';
 import HeroBillboard from './components/HeroBillboard';
@@ -21,6 +25,7 @@ import MovieDetailsView from './components/MovieDetailsView';
 import SearchModal from './components/SearchModal';
 import AppUpdateModal from './components/AppUpdateModal';
 import CwSyncModal from './components/CwSyncModal';
+import NotificationsPanel from './components/NotificationsPanel';
 import VikyFlixLogo from './components/VikyFlixLogo';
 import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords, orderGenresForDisplay, pickPrimaryGenre } from './onlineLibrary';
 import { reportFailure, getSupportCode } from './telemetry.js';
@@ -40,7 +45,8 @@ import {
   Wifi,
   WifiOff,
   Clapperboard,
-  MonitorSmartphone
+  MonitorSmartphone,
+  Download
 } from 'lucide-react';
 import { API_BASE, getApiBase, IS_NATIVE_APP } from './config';
 import { useTvNavigation, IS_TV } from './tv';
@@ -487,6 +493,8 @@ export default function App() {
   // the rail builder when the boot pull-merge changed the store.
   const [isCwSyncOpen, setIsCwSyncOpen] = useState(false);
   const [cwSyncTick, setCwSyncTick] = useState(0);
+  // Offline Downloads screen (on-demand bundle; state/queue live in src/offline).
+  const [isDownloadsOpen, setIsDownloadsOpen] = useState(false);
   const [selectedMovieForDetails, setSelectedMovieForDetails] = useState(null);
   const [selectedSeriesForDetails, setSelectedSeriesForDetails] = useState(null);
   const [activePlayingMovie, setActivePlayingMovie] = useState(null);
@@ -545,10 +553,13 @@ export default function App() {
     if (selectedMovieForDetails) { setSelectedMovieForDetails(null); return true; }
     if (selectedSeriesForDetails) { setSelectedSeriesForDetails(null); return true; }
     if (isSearchOpen) { setIsSearchOpen(false); return true; }
+    // A sheet inside the Downloads view (picker / offline player) closes first;
+    // only a bare Downloads screen closes itself here.
     if (consumeBack()) return true;          // a drilled-in view (e.g. a See All grid)
+    if (isDownloadsOpen) { setIsDownloadsOpen(false); return true; }
     if (activeTab !== 'home') { setActiveTab('home'); return true; }
     return false;
-  }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, activeTab]);
+  }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, isDownloadsOpen, activeTab]);
 
   useEffect(() => {
     let listenerPromise = null;
@@ -588,7 +599,7 @@ export default function App() {
   useEffect(() => onBackDepthChange(setDrillDepth), []);
   const navDepth =
     (activePlayingMovie ? 1 : 0) + (showUpdateModal ? 1 : 0) +
-    (isCwSyncOpen ? 1 : 0) +
+    (isCwSyncOpen ? 1 : 0) + (isDownloadsOpen ? 1 : 0) +
     (selectedMovieForDetails ? 1 : 0) + (selectedSeriesForDetails ? 1 : 0) +
     (isSearchOpen ? 1 : 0) + drillDepth + (activeTab !== 'home' ? 1 : 0);
   const navDepthRef = useRef(navDepth);
@@ -1326,6 +1337,35 @@ function _isExcludedItemImpl(t) {
     });
   }, [allCatalogMovies, allCatalogSeries]);
 
+  // Web Push notification click: the service worker opens /?open=<titleId>
+  // (see public/sw.js + web/src/push.js). Open that title once the catalog is
+  // ready, then strip the parameter so Back/refresh stay in-app. No-op for
+  // every normal visit (no ?open in the URL).
+  const pushOpenHandledRef = useRef(false);
+  useEffect(() => {
+    if (pushOpenHandledRef.current) return;
+    let openId = '';
+    try {
+      openId = new URLSearchParams(window.location.search).get('open') || '';
+    } catch (e) {
+      openId = '';
+    }
+    if (!openId) return;
+    const wantedId = openId.startsWith('mb_') ? openId : `mb_${openId}`;
+    const match = unifiedCatalog.find(
+      (m) => String(m.id) === openId || String(m.id) === wantedId || `mb_${m.subjectId}` === wantedId
+    );
+    if (!match) return;                       // catalog still loading: retry on next render
+    pushOpenHandledRef.current = true;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('open');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    } catch (e) {}
+    if (match.subjectType === 2 || match.isSeries === true) handleOpenSeriesDetails(match);
+    else handleOpenMovieDetails(match);
+  }, [unifiedCatalog, handleOpenMovieDetails, handleOpenSeriesDetails]);
+
   // Load Continue Watching from localStorage
   useEffect(() => {
     try {
@@ -1652,11 +1692,12 @@ function _isExcludedItemImpl(t) {
       {/* Launch animation: single ignition intro lives in index.html (app only). */}
 
       {/* Universal Top Glass Navbar */}
-      {!selectedSeriesForDetails && !selectedMovieForDetails && !activePlayingMovie && (
+      {!selectedSeriesForDetails && !selectedMovieForDetails && !activePlayingMovie && !isDownloadsOpen && (
         <Navbar
           activeTab={selectedSeriesForDetails ? 'series' : activeTab}
           onTabChange={(tab) => {
             setSelectedSeriesForDetails(null);
+            setIsDownloadsOpen(false);
             setCatalogInitialGenre(null);
             setCatalogInitialLanguage(null);
             setCatalogInitialSection(null);
@@ -1690,7 +1731,7 @@ function _isExcludedItemImpl(t) {
       )}
 
       {/* Main Experience Viewport */}
-      <main className={`cine-main-viewport ${activeTab === 'home' || selectedSeriesForDetails || selectedMovieForDetails ? 'is-bleed' : ''}`}>
+      <main className={`cine-main-viewport ${activeTab === 'home' || selectedSeriesForDetails || selectedMovieForDetails || isDownloadsOpen ? 'is-bleed' : ''}`}>
         {/* Branded first-load state. Shown until the first titles exist: it
             used to depend on `loading`, which is cleared at boot, so a cold
             start showed an empty viewport until the catalog page arrived. */}
@@ -1719,7 +1760,32 @@ function _isExcludedItemImpl(t) {
             </button>
           </div>
         )}
-        {selectedSeriesForDetails ? (
+        {isDownloadsOpen ? (
+          /* ========================================================
+              OFFLINE DOWNLOADS LIBRARY (on-demand bundle)
+             ======================================================== */
+          <React.Suspense fallback={(
+            <div className="all-movies-empty" role="status">
+              <Download size={50} />
+              <h3>Opening downloads</h3>
+              <p>Getting your offline library ready…</p>
+            </div>
+          )}>
+            <DownloadsView
+              items={watchlistMovies}
+              catalogItems={allCatalogMovies}
+              onBack={() => {
+                setIsDownloadsOpen(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onBrowse={() => {
+                setIsDownloadsOpen(false);
+                setActiveTab('home');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          </React.Suspense>
+        ) : selectedSeriesForDetails ? (
           /* ========================================================
               FULL-PAGE IMMERSIVE SERIES DETAILS VIEW
              ======================================================== */
@@ -2219,16 +2285,28 @@ function _isExcludedItemImpl(t) {
               title="My List"
               count={`${watchlistMovies.length} saved`}
               action={(
-                <button
-                  type="button"
-                  className="vf-btn ghost"
-                  onClick={() => setIsCwSyncOpen(true)}
-                  aria-label="Sync Continue Watching across devices"
-                  title="Sync Continue Watching across devices"
-                  style={{ marginLeft: 'auto', width: '44px', padding: 0, flexShrink: 0 }}
-                >
-                  <MonitorSmartphone size={17} />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="vf-btn ghost"
+                    onClick={() => setIsCwSyncOpen(true)}
+                    aria-label="Sync Continue Watching across devices"
+                    title="Sync Continue Watching across devices"
+                    style={{ marginLeft: 'auto', width: '44px', padding: 0, flexShrink: 0 }}
+                  >
+                    <MonitorSmartphone size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    className="vf-btn ghost"
+                    onClick={() => setIsDownloadsOpen(true)}
+                    aria-label="Open downloads"
+                    title="Downloads"
+                    style={{ marginLeft: '8px', width: '44px', padding: 0, flexShrink: 0 }}
+                  >
+                    <Download size={17} />
+                  </button>
+                </>
               )}
             />
 
@@ -2262,6 +2340,11 @@ function _isExcludedItemImpl(t) {
                 ))}
               </div>
             )}
+
+            {/* New release alerts (Web Push). The panel renders NOTHING where
+                push cannot work (TV browsers, the Capacitor APK/TV shell,
+                insecure origins), so those surfaces are unchanged. */}
+            <NotificationsPanel />
           </div>
         )}
 
@@ -2274,6 +2357,7 @@ function _isExcludedItemImpl(t) {
         activeTab={selectedSeriesForDetails ? 'series' : activeTab}
         onTabChange={(tab) => {
           setSelectedSeriesForDetails(null);
+          setIsDownloadsOpen(false);
           setActiveTab(tab);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}

@@ -2114,3 +2114,271 @@
     transition-duration: 0.001ms;
   }
 }
+
+/* ==========================================================================
+   Player quality-of-life (2.11.5)
+   Three small additions, tokens only:
+     - .ply-sub-remember  — remembered subtitle-language state line
+     - .ply-sleep-*       — sleep-timer options (settings menu) + top-bar chip
+     - .ply-upnext-*      — last-30s Up Next prompt for series episodes
+   Everything is a .ply-* class scoped under .pro-player-root; no existing
+   rule is overridden. Motion uses the shared tokens, so the player-wide
+   prefers-reduced-motion block above collapses all of it automatically.
+   ========================================================================== */
+
+/* --- Feature 1 · remembered subtitle language --------------------------- */
+
+.pro-player-root .ply-sub-remember {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.6rem 0.15rem;
+  color: var(--ply-ink-dim);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.pro-player-root .ply-sub-remember svg {
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+
+/* --- Feature 2 · sleep timer -------------------------------------------- */
+
+/* Compact 44px option grid appended to the settings (quality) menu. */
+.pro-player-root .ply-sleep-section {
+  margin-top: 0.3rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--ply-line);
+}
+
+.pro-player-root .ply-sleep-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 0 0.4rem 0.35rem;
+}
+
+.pro-player-root .ply-sleep-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  border: 1px solid var(--ply-line);
+  border-radius: var(--radius-sm);
+  background: var(--ply-surface);
+  color: var(--ply-ink-muted);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) linear, border-color var(--dur-fast) linear,
+    color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
+}
+
+.pro-player-root .ply-sleep-option:hover {
+  background: var(--ply-surface-strong);
+  color: var(--ply-ink);
+}
+
+.pro-player-root .ply-sleep-option:active { transform: scale(0.96); }
+
+.pro-player-root .ply-sleep-option.is-selected {
+  background: var(--primary-glow);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.pro-player-root .ply-sleep-option-wide { grid-column: 1 / -1; }
+
+/* The one extra piece of chrome while a timer runs: a quiet meta-row chip. */
+.pro-player-root .ply-sleep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.42rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ply-line);
+  background: var(--ply-surface-strong);
+  color: var(--ply-ink);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pro-player-root .ply-sleep-chip svg {
+  flex: 0 0 auto;
+  color: var(--accent-gold);
+}
+
+/* --- Feature 3 · up next ------------------------------------------------- */
+
+/* Anchored above the bottom bar by its measured height in BOTH orientations
+   (portrait ~128px, landscape ~118px) plus a 20px+ gap, so the scrubber and
+   the transport row can never be covered. z-index 45 sits above the bars (40)
+   and below the menus (60). */
+.pro-player-root .ply-upnext-card {
+  position: absolute;
+  left: 50%;
+  bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 45;
+  width: min(92vw, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem 0.9rem 0.75rem;
+  border: 1px solid var(--ply-line);
+  border-radius: var(--radius-md);
+  background: var(--ply-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-modal);
+  color: var(--ply-ink);
+  animation: ply-fade-in var(--dur-base) var(--ease-out) both;
+}
+
+.pro-player-root .ply-upnext-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.pro-player-root .ply-upnext-eyebrow {
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+}
+
+.pro-player-root .ply-upnext-ep {
+  color: var(--ply-ink-dim);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.pro-player-root .ply-upnext-title {
+  margin: 0;
+  color: var(--ply-ink);
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pro-player-root .ply-upnext-bar {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--ply-surface-strong);
+}
+
+.pro-player-root .ply-upnext-bar-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: var(--primary-gradient);
+  transition: transform 1s linear;
+}
+
+.pro-player-root .ply-upnext-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pro-player-root .ply-upnext-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 1rem;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--primary-gradient);
+  color: var(--bg-deep);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 800;
+  cursor: pointer;
+  transition: filter var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
+}
+
+.pro-player-root .ply-upnext-play:hover { filter: brightness(1.08); }
+.pro-player-root .ply-upnext-play:active { transform: scale(0.97); }
+
+.pro-player-root .ply-upnext-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border: 1px solid var(--ply-line);
+  border-radius: var(--radius-pill);
+  background: var(--ply-surface);
+  color: var(--ply-ink);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) linear, border-color var(--dur-fast) linear,
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.pro-player-root .ply-upnext-cancel:hover {
+  background: var(--ply-surface-strong);
+  border-color: var(--primary);
+}
+
+.pro-player-root .ply-upnext-cancel:active { transform: scale(0.97); }
+
+.pro-player-root .ply-upnext-count {
+  margin-left: auto;
+  color: var(--ply-ink-dim);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Short landscape phones: a bottom-centred card shares the vertical band with
+   the big centre transport. Dock it in the RIGHT half, calc(50vw - 132px)
+   wide — the centred transport cluster is ~226px wide, so the card can never
+   reach it at phone-landscape widths — and compact it (icon-only Play next,
+   no numeric count) so the 44px actions still fit the narrower card.
+   Measured at 800x360: clear of every transport button and the bottom bar. */
+@media (max-height: 540px) and (orientation: landscape) {
+  .pro-player-root .ply-upnext-card {
+    left: auto;
+    right: max(12px, env(safe-area-inset-right, 0px));
+    transform: none;
+    width: max(150px, calc(50vw - 132px));
+    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+    gap: 0.35rem;
+    padding: 0.6rem 0.65rem 0.55rem;
+  }
+
+  .pro-player-root .ply-upnext-count { display: none; }
+
+  .pro-player-root .ply-upnext-play {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+
+  .pro-player-root .ply-upnext-play span { display: none; }
+}
