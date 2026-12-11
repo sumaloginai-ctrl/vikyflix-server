@@ -435,15 +435,20 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       }
     } catch (e) {}
 
-    // HTML5 Element Fullscreen
-    try {
-      const el = containerRef.current || document.documentElement;
-      if (el && el.requestFullscreen) {
-        el.requestFullscreen().catch(() => {});
-      } else if (el && el.webkitRequestFullscreen) {
-        el.webkitRequestFullscreen();
-      }
-    } catch (e) {}
+    // HTML5 Element Fullscreen — DESKTOP WEB ONLY (ERR-31): on native
+    // Android the immersive bridge already owns the system bars, and WebView
+    // element-fullscreen can itself force landscape on some builds — which
+    // defeated portrait playback even after the web locks were removed.
+    if (!window.Capacitor?.isNativePlatform?.()) {
+      try {
+        const el = containerRef.current || document.documentElement;
+        if (el && el.requestFullscreen) {
+          el.requestFullscreen().catch(() => {});
+        } else if (el && el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+        }
+      } catch (e) {}
+    }
 
     // Orientation follows the device (portrait playback): no lock here. If
     // some platform still holds one (the fullscreen toggle below can lock),
@@ -567,16 +572,17 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         window.AndroidFullscreen.enterImmersive();
       }
     } catch (e) {}
-    try {
-      const el = containerRef.current;
-      if (el && el.requestFullscreen) el.requestFullscreen().catch(() => {});
-      else if (el && el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-    } catch (e) {}
-    (async () => {
+    // Re-maximize restores the shell the way mount builds it (ERR-31):
+    // native skips element-fullscreen (immersive bridge owns system bars,
+    // and WebView fullscreen can force landscape); NO orientation lock —
+    // a portrait-held phone stays portrait after mini -> full.
+    if (!window.Capacitor?.isNativePlatform?.()) {
       try {
-        await ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
+        const el = containerRef.current;
+        if (el && el.requestFullscreen) el.requestFullscreen().catch(() => {});
+        else if (el && el.webkitRequestFullscreen) el.webkitRequestFullscreen();
       } catch (e) {}
-    })();
+    }
     try {
       if (window.Capacitor?.isNativePlatform?.()) StatusBar.hide().catch(() => {});
     } catch (e) {}
