@@ -8,7 +8,7 @@
 > signature that crosses a threshold — or any P0 class immediately — writes
 > `server/logs/inbox/FAIL-<sig>.json` in real time. `server/failure-drain.js`
 > rebuilds cursor/state from JSONL for recovery and adds the heartbeat.
-> **Stage 3 (Android install OUTCOME: user-cancel / signature / parse) is still
+> **Stage 3 (IMPLEMENTED 2026-12-11, CH-20: install_started + install_outcome classes, PackageInstaller commit-result broadcast + restart-safe store) (Android install OUTCOME: user-cancel / signature / parse) is still
 > planned**: the native state machine reports `permission`/`installing` but no
 > install result yet, so some install failures remain invisible until that
 > lands. Everything still marked **(planned)** below is not built.
@@ -411,7 +411,7 @@ API outages, player failures and the permission-loop class. Verify: build/lint
 tab force a JS error and a blocked API call, confirm new JSONL lines; inspect the
 204 network response and that no `console` errors are introduced.
 
-**Stage 3 — install outcome + relaunch (closes the target example).** S11, S12.
+**Stage 3 (IMPLEMENTED 2026-12-11, CH-20: install_started + install_outcome classes, PackageInstaller commit-result broadcast + restart-safe store) — install outcome + relaunch (closes the target example).** S11, S12.
 Verify on a debug build/emulator only (owner present for device work):
 permission state emits; cancel-from-installer emits `update_install_failed`
 `user_cancelled` after returning to the app; an update relaunch emits
