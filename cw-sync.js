@@ -86,7 +86,12 @@ function rateLimit({ windowMs, max, globalMax = 0 }) {
 
 // 30 req/min per IP covers one household's push cadence (≤6/min/device) plus
 // boot pulls, with headroom for two devices sharing a NAT IP.
-router.use(rateLimit({ windowMs: 60000, max: 30, globalMax: 600 }));
+// PATH-SCOPED (2026-12-11, ERR-30): mounted at /api, this router sees EVERY
+// api request (posters, catalog, streams) before they fall through — a
+// router-level limiter here throttled the whole app (86 poster 429s in one
+// desktop page load, caught by the first UI watch). Scoping to the cw paths
+// only counts this router's own traffic.
+router.use(['/cw/:code', '/api/cw/:code'], rateLimit({ windowMs: 60000, max: 30, globalMax: 600 }));
 
 // ---- Entry sanitization ----
 function cleanText(value, max) {
