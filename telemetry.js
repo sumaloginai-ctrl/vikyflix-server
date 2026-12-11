@@ -22,12 +22,19 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_EVENTS_PER_BATCH = 50;
 const MAX_EVENTS_PER_MINUTE = 300;
 
+// Accepted event classes. `install_started` and `install_outcome` are the
+// Android in-app installer lifecycle (docs/telemetry.md stage 3): started is
+// reported when the installer is launched, outcome when Android reports the
+// result (success / user_cancelled / blocked / failure / unknown). Neither is
+// a P0 class - a failed update is not treated as a release blocker.
 const CLASSES = new Set([
   'app_error',
   'player_error',
   'api_error',
   'update_download_failed',
   'update_install_failed',
+  'install_started',
+  'install_outcome',
   'stream_resolve_failed',
   'proxy_upstream_error',
   'subtitle_failed',

@@ -3,6 +3,7 @@ const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const net = require('net');
 const { Readable } = require('stream');
 require('dotenv').config();
 
@@ -11,6 +12,7 @@ const { searchOnlineSubtitles, downloadAndConvertSubtitle, srtToVtt, isPrivateHo
 const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta } = require('./moviebox');
 const telemetry = require('./telemetry');
 const activity = require('./activity');
+const push = require('./push');
 const { encodeCompactCatalog } = require('./catalog-compact');
 
 const compression = require('compression');
@@ -192,6 +194,15 @@ app.post('/api/telemetry/events', telemetry.handler);
 app.use('/api/activity/events', rateLimit({ windowMs: 60000, max: 180, globalMax: 4000 }));
 app.post('/api/activity/events', activity.handler);
 
+// Push notifications (server/push.js): Web Push VAPID today, FCM token store
+// for the Android app. The subscription routes are unauthenticated like the
+// telemetry sinks, so they carry the same per-IP + global rate limit. Mounted
+// before the SPA fallback so /api/push/* is never swallowed by the shell.
+app.use('/api/push/subscribe', rateLimit({ windowMs: 60000, max: 30, globalMax: 400 }));
+app.use('/api/push/unsubscribe', rateLimit({ windowMs: 60000, max: 30, globalMax: 400 }));
+app.use('/api/push/fcm-token', rateLimit({ windowMs: 60000, max: 30, globalMax: 400 }));
+app.use('/api/push', push.router);
+
 // Continue Watching cross-device sync (pairing code, no accounts) — cw-sync.js
 // is self-contained (verified: 26/26 router trace, fs-sync PASS) and carries
 // its own per-IP limiter; mounted before the SPA fallback so /api/cw/:code
@@ -296,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 110,
-    versionName: '2.11.4',
+    versionCode: 111,
+    versionName: '2.12.0',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.11.2 — vertical playback fix: the app no longer forces landscape during movies.'
-      : 'MovieFlix 2.11.2 — vertical playback fixed: hold your phone portrait while watching and the movie plays in the vertical layout; rotate for the classic widescreen. It switches live, mid-movie.'
+      ? 'MovieFlix TV 2.12.0 — The biggest update yet: offline downloads, sleep timer, up-next autoplay, subtitle memory, cast button, push notifications, installable web app, and a fixed launcher that can no longer leave ghost servers.'
+      : 'MovieFlix 2.12.0 — The biggest update yet: offline downloads, sleep timer, up-next autoplay, subtitle memory, cast button, push notifications, installable web app, and a fixed launcher that can no longer leave ghost servers.'
   });
 });
 
@@ -407,35 +418,50 @@ if (fs.existsSync(WEB_DIST)) {
 
 // Immediate initial sync for latest online releases + standing 20-minute interval
 setTimeout(() => {
-  refreshLatestReleases(15).catch(() => {});
-  refreshLatestFeed(30).catch(() => {});
+  refreshLatestReleases(15).then(() => push.afterCatalogRefresh()).catch(() => {});
+  refreshLatestFeed(30).then(() => push.afterCatalogRefresh()).catch(() => {});
 }, 3000);
 
 // Standing automated background online catalog refresh every 20 minutes
 setInterval(() => {
-  refreshLatestReleases(15).catch(err => console.warn('[MovieBox] Automated background sync error:', err.message));
+  refreshLatestReleases(15)
+    .then(() => push.afterCatalogRefresh())
+    .catch(err => console.warn('[MovieBox] Automated background sync error:', err.message));
 }, 20 * 60 * 1000);
 
 // Genuinely-new arrivals: the source's "recently added" ordering, every 20 minutes.
 setInterval(() => {
-  refreshLatestFeed(30).catch(err => console.warn('[MovieBox] Latest feed sync error:', err.message));
+  refreshLatestFeed(30)
+    .then(() => push.afterCatalogRefresh())
+    .catch(err => console.warn('[MovieBox] Latest feed sync error:', err.message));
 }, 20 * 60 * 1000);
 
 // Walk far down the popularity pages every 6 hours so the catalog keeps
 // absorbing titles that never touch the front pages.
 setInterval(() => {
-  refreshLatestReleases(40).catch(err => console.warn('[MovieBox] Deep page harvest error:', err.message));
+  refreshLatestReleases(40)
+    .then(() => push.afterCatalogRefresh())
+    .catch(err => console.warn('[MovieBox] Deep page harvest error:', err.message));
 }, 6 * 60 * 60 * 1000);
 
 // Country-partitioned backfill: the default feed is India-centric, so run a
 // full pass over every source country once a week. New installs get one pass
 // shortly after boot; slow enough not to fight the 20-minute front-page sync.
 setTimeout(() => {
-  deepHarvestCountries().catch(err => console.warn('[MovieBox] Country harvest error:', err.message));
+  deepHarvestCountries()
+    .then(() => push.afterCatalogRefresh())
+    .catch(err => console.warn('[MovieBox] Country harvest error:', err.message));
 }, 5 * 60 * 1000);
 setInterval(() => {
-  deepHarvestCountries().catch(err => console.warn('[MovieBox] Country harvest error:', err.message));
+  deepHarvestCountries()
+    .then(() => push.afterCatalogRefresh())
+    .catch(err => console.warn('[MovieBox] Country harvest error:', err.message));
 }, 7 * 24 * 60 * 60 * 1000);
+
+// Push notification timers: queued-notification delivery (quiet hours + daily
+// cap) and the watched-series episode check. Both are unref'd, so they never
+// keep a doomed process alive (ERR-2 zombie lesson).
+push.start();
 
 // Dedicated audio-edition sweeper: pulls each title's authoritative dubs
 // list (movies AND web series) so every available language gets synced.
@@ -528,6 +554,9 @@ app.get('/api/moviebox/top-chart', (req, res) => {
           if (!line.trim()) continue;
           let j;
           try { j = JSON.parse(line); } catch (e) { continue; }
+          // QA harness traffic is tagged at intake (activity.js) and must not
+          // rank titles in the real Top 10 (ERR-2/QA pollution, 2026-12-11).
+          if (j && j.qa === true) continue;
           if (!j || (j.type !== 'play' && j.type !== 'play_end')) continue;
           const ts = Date.parse(j.ts || '');
           if (!(ts >= since)) continue;
@@ -764,6 +793,12 @@ app.get('/api/moviebox/episodes/:id', async (req, res) => {
       }
     }
     if (lastError) throw lastError;
+
+    // Episode trigger for push notifications: a season whose max episode grew
+    // since we last saw it queues a notification for installs that watched
+    // this series (server/push.js owns the compare + dedupe). Fire-and-forget:
+    // it only queues in memory and never delays this response.
+    push.afterSeriesSeasons(req.params.id, seasons);
 
     res.json({
       seasons: seasons.map(s => ({ se: s.se, maxEp: s.maxEp }))
@@ -1521,6 +1556,55 @@ process.on('unhandledRejection', (reason) => {
   telemetry.emit('app_error', { kind: 'unhandled_rejection', src: 'server', detail: reason?.message || String(reason) });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🎬 VickyFlix Server running on port ${PORT}`);
+// ---- Single-instance guard (ERR-2) ---------------------------------------
+// Launchers (watchdog.bat, run_service.bat, start-server-hidden.vbs) can race
+// each other while a healthy server owns :5000. Before this guard the loser's
+// EADDRINUSE was swallowed by the global uncaughtException handler, and the
+// telemetry/refresh timers kept the failed process alive forever as an
+// orphan node process with no listening socket - the ERR-2 "zombie".
+// Two layers: probe the port before binding, and catch a lost race on the
+// http server's 'error' event. Both log one clear line and exit 0 (not 1):
+// a deliberate skip must never look like a crash to a restart loop.
+const SINGLE_INSTANCE_MSG = `[SingleInstance] Port ${PORT} is already in use by another MovieFlix server - this duplicate instance is exiting normally (port stays with the live server).`;
+
+function portIsInUse(port, host) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (inUse) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch (e) { /* already gone */ }
+      resolve(inUse);
+    };
+    const socket = net.createConnection({ host, port });
+    socket.setTimeout(1200);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false)); // filtered/unresponsive: let listen() decide
+    socket.once('error', () => done(false));   // ECONNREFUSED: port is free
+  });
+}
+
+async function startServer() {
+  // Loopback probes: the server binds 0.0.0.0, so 127.0.0.1 always answers
+  // when it is up. ::1 is checked too for IPv6-only launchers.
+  if (await portIsInUse(PORT, '127.0.0.1') || await portIsInUse(PORT, '::1')) {
+    console.log(SINGLE_INSTANCE_MSG);
+    process.exit(0);
+  }
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`🎬 VickyFlix Server running on port ${PORT}`);
+  });
+  server.on('error', (err) => {
+    if (err && err.code === 'EADDRINUSE') {
+      console.log(SINGLE_INSTANCE_MSG);
+      process.exit(0);
+    }
+    console.error('[Server] Failed to start listening:', (err && err.message) || err);
+    process.exit(1);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[Server] Startup guard failed:', (err && err.message) || err);
+  process.exit(1);
 });

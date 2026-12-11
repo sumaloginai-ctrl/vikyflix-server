@@ -26,6 +26,25 @@ const MAX_PER_MINUTE = 300;
 const TYPES = new Set(['play', 'play_progress', 'play_end', 'app_open']);
 const FIELDS = ['type', 'playId', 'installId', 'platform', 'device', 'appVersion', 'versionCode', 'mediaId', 'title', 'se', 'ep', 'watchedSeconds', 'percent', 'completed'];
 
+// QA harness detection (analytics pollution, 2026-12-11): the browser QA suites
+// (qa/flows.mjs, ui-audit, player-visual, fps-probe) drive real headless
+// Edge/Chrome against the production server, so their app_open/play events used
+// to land in the same activity log as real watches and inflate the Top-10 chart
+// and the watch report. Mark the event instead of dropping it: the raw jsonl
+// line keeps `qa: true` for auditability, and every reader (server Top-10,
+// scripts/build-watch-report.ps1) excludes tagged events.
+const QA_UA_RE = /HeadlessChrome|mf-qa|MovieFlixQA|Playwright/i;
+function isQaRequest(req) {
+  try {
+    if (String(req.headers['x-mf-qa'] || '') === '1') return true;
+    const q = req.query || {};
+    if (String(q.qa || q['mf-qa'] || '') === '1') return true;
+    return QA_UA_RE.test(String(req.headers['user-agent'] || ''));
+  } catch (e) {
+    return false;
+  }
+}
+
 const rateBuckets = new Map();
 let lastPruneDay = '';
 
@@ -146,6 +165,7 @@ function clientIpFromReq(req) {
 function handler(req, res) {
   try {
     const ip = clientIpFromReq(req);
+    const qa = isQaRequest(req);
     const minute = Math.floor(Date.now() / 60000);
     let bucket = rateBuckets.get(ip);
     if (!bucket || bucket.minute !== minute) {
@@ -163,6 +183,7 @@ function handler(req, res) {
       if (!event) continue;
       bucket.count++;
       event.ip = ip; // owner instruction 2026-12-10: store the network address per event
+      if (qa) event.qa = true; // synthetic QA traffic - excluded from Top-10 and watch report
       accepted.push(event);
     }
     appendEvents(accepted);

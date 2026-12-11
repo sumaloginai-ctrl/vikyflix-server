@@ -24,3 +24,7 @@ cache/moviebox_cache.json.bak
 cache/site_origin.json
 cache/mb_test/
 .env
+# Launcher/guard scripts ARE source (ERR-2 single-instance fix): keep them versioned.
+!watchdog.bat
+!run_service.bat
+!start-vickyflix.bat
