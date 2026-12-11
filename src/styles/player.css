@@ -1707,18 +1707,29 @@
 
 @media (orientation: portrait) {
   /* ------------------------------------------------------------------
-     Reels-style vertical playback (owner field report 2026-12-11).
+     Portrait presentation (owner field reports 2026-12-11).
      ------------------------------------------------------------------
-     The 2.11.2 block that lived here collapsed EVERY view mode to a
-     centered 16:9 `contain` strip (width 100%, height auto, aspect-ratio
-     16/9): that rule WAS the huge black bars the owner reported —
-     "wat kind of vertical fix is this — I was asking the REELS-like video
-     playing". Portrait playback now fills the screen edge-to-edge with
-     `cover` (the sides are cropped, which is expected and desired). The
-     user can still ask for the letterboxed presentation: tapping the size
-     control while portrait sets the session override in VideoPlayer.jsx,
-     which swaps the class to `.mode-contain` — handled below. Landscape
-     rules above are untouched; this block is portrait-only. */
+     2.11.2 collapsed EVERY mode to a 16:9 `contain` strip; 2.11.3 fixed
+     that by full-bleed `cover`, which then cropped a 2.4:1 film down to a
+     ~19%-width sliver ("the reels fill is absurd for movies"). The
+     SOURCE's own aspect now chooses the default in VideoPlayer.jsx:
+       wide source  -> .mode-cinematic: the full frame is fitted to the
+                       screen WIDTH and centred; the top/bottom space is
+                       filled by the ambient poster backdrop below — no
+                       crop and no black bars;
+       tall source  -> .mode-cover: edge-to-edge fill (a vertical clip).
+     The size control still cycles cinematic -> crop-to-fill -> letterbox,
+     so the explicit full-bleed crop remains available on demand.
+     Landscape rules above are untouched; this block is portrait-only. */
+  .pro-player-root .pro-video.mode-cinematic {
+    width: 100%;
+    height: auto;
+    max-height: 100%;
+    aspect-ratio: auto;
+    object-fit: contain; /* full frame visible, fitted to the screen width */
+  }
+
+  /* Explicit crop-to-fill ("true reels") and the default for tall sources. */
   .pro-player-root .pro-video,
   .pro-player-root .pro-video.mode-cover,
   .pro-player-root .pro-video.mode-fill,
@@ -1727,18 +1738,58 @@
     height: 100%;
     max-height: none;
     aspect-ratio: auto;
-    object-fit: cover; /* fill the portrait screen, crop the sides */
+    object-fit: cover; /* fill the screen, crop the sides */
   }
 
-  /* Explicit "Fit to Screen" chosen WHILE portrait: letterbox instead of
-     crop. Never applied on open — the effective portrait mode starts at
-     cover regardless of the stored landscape preference. */
+  /* Plain letterbox (third size-control stop). */
   .pro-player-root .pro-video.mode-contain {
     width: 100%;
     height: 100%;
     max-height: none;
     aspect-ratio: auto;
     object-fit: contain;
+  }
+
+  /* --- Cinematic ambient backdrop -------------------------------------
+     The title's own poster, blurred/darkened/scaled in ONE static CSS
+     filter. It is a sibling painted behind the <video> (never an
+     ancestor), and it never animates — so it costs one paint, not a
+     per-frame decode, and cannot re-introduce the 60fps filter surface
+     the root-filter rule forbids. The gradients double as the fallback
+     when a title has no artwork and as the scrim that keeps the chrome
+     legible over the artwork. */
+  .pro-player-root .ply-portrait-ambient {
+    position: absolute;
+    inset: 0;
+    z-index: 1; /* above the glow, below .pro-video (z-index 2) */
+    overflow: hidden;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 130% 70% at 50% 0%, var(--primary-glow) 0%, transparent 62%),
+      linear-gradient(180deg, #05060a 0%, #0a0c14 55%, #05060a 100%);
+  }
+
+  .pro-player-root .ply-portrait-ambient-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scale(1.18); /* hides the blur's soft transparent edge */
+    filter: blur(28px) brightness(0.38) saturate(1.15);
+    opacity: 0.92;
+  }
+
+  .pro-player-root .ply-portrait-ambient-veil {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.68) 0%,
+      rgba(0, 0, 0, 0.18) 28%,
+      rgba(0, 0, 0, 0.14) 66%,
+      rgba(0, 0, 0, 0.74) 100%
+    );
   }
 
   /* --- Top chrome: TWO rows (2.11.2 squeezed 7 controls into one) ----
@@ -1833,11 +1884,16 @@
   }
 
   /* Transients sit BELOW the two-row top bar instead of over it (their base
-     values assumed a single top row). */
-  .pro-player-root .view-mode-toast,
+     values assumed a single top row). The unmute pill and the 2x badge share
+     the first slot; the size toast gets its own slot below them so "Cinematic
+     Fill" can never be painted under the unmute pill. */
   .pro-player-root .unmute-banner-pill,
   .pro-player-root .speed-2x-badge-pill {
     top: max(128px, calc(env(safe-area-inset-top, 0px) + 116px));
+  }
+
+  .pro-player-root .view-mode-toast {
+    top: max(180px, calc(env(safe-area-inset-top, 0px) + 168px));
   }
 
   /* --- Bottom chrome --------------------------------------------------
@@ -1961,7 +2017,8 @@
 .pro-player-root.ply-mini .player-buffering,
 .pro-player-root.ply-mini .player-error-overlay,
 .pro-player-root.ply-mini .online-sub-modal-backdrop,
-.pro-player-root.ply-mini .player-ambient-backlight {
+.pro-player-root.ply-mini .player-ambient-backlight,
+.pro-player-root.ply-mini .ply-portrait-ambient {
   display: none;
 }
 

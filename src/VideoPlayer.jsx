@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
 import { StatusBar } from '@capacitor/status-bar';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
@@ -44,6 +44,7 @@ import { reportPlayerError } from './telemetry.js';
 import { removeFromWatchHistory } from './watchHistory.js';
 import { reportPlay, reportPlayEnd, reportPlayProgress } from './activity.js';
 import { cleanCatalogTitle as cleanPlayTitle } from './onlineLibrary';
+import { getMediaPoster } from './utils/mediaUtils';
 import './styles/player.css';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -61,6 +62,22 @@ const VIEW_MODES = [
   { id: 'contain', label: 'Fit to Screen', desc: 'Original aspect ratio', short: 'FIT' },
   { id: 'cover', label: 'Zoom to Fill', desc: 'Fills entire screen', short: 'FILL' },
   { id: '16-9', label: '16:9 Cinema', desc: 'Standard widescreen', short: '16:9' }
+];
+
+// Portrait-only presentation modes (owner field report 2026-12-11 on 2.11.3:
+// "the reels fill is absurd for movies" — a 2.4:1 film cropped to 9:16 shows
+// <20% of the frame). The stored `vikyflix_view_mode` key keeps its landscape
+// meaning; portrait choices are session-scoped.
+//  - cinematic: full frame fitted to the screen WIDTH, centred, with the
+//    title's own poster blurred/darkened behind the top+bottom space (default
+//    for wide sources — no crop, no black bars)
+//  - cover: the 2.11.3 full-bleed crop (true "reels"), kept as an explicit
+//    choice and used as the default for vertical sources (aspect < 1)
+//  - contain: plain letterbox
+const PORTRAIT_VIEW_MODES = [
+  { id: 'cinematic', label: 'Cinematic Fill', short: 'CINEMA' },
+  { id: 'cover', label: 'Zoom to Fill (Crop)', short: 'CROP' },
+  { id: 'contain', label: 'Fit to Screen (Letterbox)', short: 'FIT' }
 ];
 
 const QUALITY_OPTIONS = [
@@ -127,14 +144,16 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       return 'cover';
     }
   });
-  // Portrait playback (owner field report 2026-12-11, "reels-like"): a phone
-  // held vertically must FILL the screen edge-to-edge (cover, sides cropped)
-  // instead of letterboxing a 16:9 strip. The stored view-mode preference was
-  // last written in landscape, so it must not force "contain" back on open in
-  // portrait: the effective mode below defaults to cover whenever the device
-  // is portrait. The override is session-scoped and is set ONLY when the user
-  // taps the size control while portrait; rotating back to landscape drops it
-  // and the stored landscape preference takes over exactly as before.
+  // Portrait playback (owner field reports 2026-12-11): a phone held
+  // vertically must NOT letterbox a 16:9 strip (2.11.2) and must NOT blindly
+  // crop a wide film to a sliver (2.11.3). The presentation is chosen from the
+  // SOURCE's own aspect ratio, read from the <video> metadata:
+  //  - vertical/taller-than-wide source (aspect < 1): full-bleed cover
+  //  - wide source: "cinematic" — full frame fitted to the screen width,
+  //    centred, with an ambient poster backdrop filling the top/bottom space.
+  // The stored view-mode preference belongs to landscape and must not leak
+  // into portrait; the override is session-scoped and set only when the user
+  // taps the size control while portrait.
   const [isPortrait, setIsPortrait] = useState(() => {
     if (typeof window.matchMedia !== 'function') {
       return window.innerHeight >= window.innerWidth;
@@ -142,7 +161,10 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     return window.matchMedia('(orientation: portrait)').matches;
   });
   const [portraitViewOverride, setPortraitViewOverride] = useState(null);
-  const effectiveViewMode = isPortrait ? (portraitViewOverride || 'cover') : viewMode;
+  // videoWidth / videoHeight of the active source; 0 until metadata arrives.
+  const [videoAspect, setVideoAspect] = useState(0);
+  const portraitDefaultMode = videoAspect > 0 && videoAspect < 1 ? 'cover' : 'cinematic';
+  const effectiveViewMode = isPortrait ? (portraitViewOverride || portraitDefaultMode) : viewMode;
   const [selectedQuality, setSelectedQuality] = useState('auto');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
@@ -820,12 +842,11 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
 
   // Portrait size control: the stored `viewMode` belongs to landscape (writing
   // it from portrait would change what landscape opens with next time), so a
-  // tap while portrait records a session-scoped override instead. On a tall
-  // screen only two presentations make sense: cover (default, Reels-style
-  // fill) and contain (the user's explicit "Fit to Screen" letterbox).
+  // tap while portrait records a session-scoped override instead. Portrait
+  // cycles cinematic (fit width + ambient) -> crop-to-fill -> letterbox.
   const choosePortraitViewMode = useCallback((mode) => {
     setPortraitViewOverride(mode);
-    const found = VIEW_MODES.find(m => m.id === mode);
+    const found = PORTRAIT_VIEW_MODES.find(m => m.id === mode);
     setViewToast(found ? found.label : mode);
     setTimeout(() => setViewToast(null), 1400);
     triggerShowControls();
@@ -845,7 +866,9 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
 
   const toggleViewModeFitFill = useCallback(() => {
     if (isPortrait) {
-      choosePortraitViewMode(effectiveViewMode === 'cover' ? 'contain' : 'cover');
+      // The classic double-tap shortcut toggles the two main portrait views:
+      // full-frame cinematic <-> the explicit full-bleed crop.
+      choosePortraitViewMode(effectiveViewMode === 'cover' ? 'cinematic' : 'cover');
       return;
     }
     const nextMode = viewMode === 'cover' ? 'contain' : 'cover';
@@ -854,7 +877,10 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
 
   const cycleViewMode = useCallback(() => {
     if (isPortrait) {
-      choosePortraitViewMode(effectiveViewMode === 'cover' ? 'contain' : 'cover');
+      const ids = PORTRAIT_VIEW_MODES.map(m => m.id);
+      const currIdx = ids.indexOf(effectiveViewMode);
+      const nextIdx = (currIdx + 1) % ids.length;
+      choosePortraitViewMode(ids[nextIdx < 0 ? 0 : nextIdx]);
       return;
     }
     const ids = VIEW_MODES.map(m => m.id);
@@ -1943,6 +1969,63 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     };
   }, []);
 
+  // Portrait popover clamping (owner screenshot 2026-12-11: the quality panel
+  // rendered as "UALITY / uto / 080p" — its left ~50px were off-screen).
+  // Root cause: the top-bar menus are absolutely anchored to their icon with
+  // `right:0`, which is fine for the right-most icons but pushes a 160-200px
+  // panel off the LEFT edge when the anchor sits at x=16-140. Once the menu is
+  // in the DOM, measure it and clamp its box into the viewport with a 12px
+  // safe margin (all four sides), before paint. Runs again on orientation /
+  // viewport changes while a menu is open; inline offsets are cleared in
+  // landscape so the untouched landscape rules take over again.
+  useLayoutEffect(() => {
+    const root = containerRef.current;
+    if (!root) return undefined;
+    const clear = () => {
+      root.querySelectorAll('.floating-menu').forEach((menu) => {
+        menu.style.left = '';
+        menu.style.right = '';
+        menu.style.maxHeight = '';
+      });
+    };
+    if (!isPortrait) {
+      clear();
+      return undefined;
+    }
+    const clamp = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 12;
+      root.querySelectorAll('.floating-menu').forEach((menu) => {
+        const anchor = menu.closest('.menu-anchor');
+        if (!anchor) return;
+        const a = anchor.getBoundingClientRect();
+        const width = menu.offsetWidth;
+        const maxLeft = Math.max(margin, vw - margin - width);
+        const left = Math.min(Math.max(margin, a.left), maxLeft);
+        // left/right are relative to the (position:relative) anchor. Keep the
+        // sub-pixel value: rounding here can leave the panel 0.5px outside the
+        // 12px margin (measured: right=348.4 on a 360px screen).
+        menu.style.right = 'auto';
+        menu.style.left = `${left - a.left}px`;
+        const top = a.bottom + 12; // matches `top: calc(100% + 12px)`
+        const maxHeight = Math.max(120, vh - margin - top);
+        if (menu.offsetHeight > maxHeight) menu.style.maxHeight = `${maxHeight}px`;
+      });
+    };
+    clamp();
+    // Re-run once after layout/fonts settle (menu entrance animation is
+    // transform-only, so offsetWidth/offsetHeight are already final).
+    const raf = requestAnimationFrame(clamp);
+    window.addEventListener('resize', clamp);
+    window.addEventListener('orientationchange', clamp);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', clamp);
+      window.removeEventListener('orientationchange', clamp);
+    };
+  }, [isPortrait, showAudioMenu, showQualityMenu, showSpeedMenu, showSubtitleMenu]);
+
   // ------------------------------------------------------------------
   // Episode navigation
   // ------------------------------------------------------------------
@@ -2257,6 +2340,8 @@ const ISO_LANG_MAP = {
 
   const getVideoClasses = () => {
     switch (effectiveViewMode) {
+      case 'cinematic':
+        return 'pro-video mode-cinematic';
       case 'cover':
         return 'pro-video mode-cover';
       case 'fill':
@@ -2293,13 +2378,34 @@ const ISO_LANG_MAP = {
   const qualityPool = isOnlineTitle ? ONLINE_QUALITY_OPTIONS : QUALITY_OPTIONS;
   const qualityTag = qualityPool.find(q => q.id === selectedQuality)?.tag || String(selectedQuality).toUpperCase();
 
+  // Portrait cinematic ambient backdrop: the title's own poster, requested at
+  // a modest proxy width (it is blurred into a wash, so a hero-sized decode
+  // would be waste). Empty string -> the CSS gradient fallback in player.css.
+  const ambientPosterUrl = (() => {
+    try {
+      const raw = getMediaPoster(media);
+      if (!raw) return '';
+      if (raw.includes('/api/moviebox/poster/') && !/[?&]w=/.test(raw)) {
+        return `${raw}${raw.includes('?') ? '&' : '?'}w=700`;
+      }
+      return raw;
+    } catch (e) {
+      return '';
+    }
+  })();
+
   // Seek bar geometry
   const seekValue = scrubTime != null ? scrubTime : currentTime;
   const playedPct = fullMovieDuration > 0 ? Math.min(100, (seekValue / fullMovieDuration) * 100) : 0;
   const bufferedPct = fullMovieDuration > 0 ? Math.min(100, (bufferedTime / fullMovieDuration) * 100) : 0;
   const hasAudioEditions = onlineAudioVersions.length > 1 || audioTracks.length > 0;
   const hasSubtitles = subtitleTracks.length > 0 || customSubtitles.length > 0;
-  const viewModeLabel = VIEW_MODES.find(m => m.id === viewMode)?.short || 'FIT';
+  // Size-control label: portrait reads from the portrait-only mode list
+  // (cinematic / cover / contain); landscape keeps the stored 3-mode list.
+  const viewModeLabel = (
+    (isPortrait ? PORTRAIT_VIEW_MODES : VIEW_MODES).find(m => m.id === effectiveViewMode)?.label
+    || 'Fit to Screen'
+  );
 
   const audioButtonLabel = (() => {
     if (!hasAudioEditions) return 'Audio edition unavailable';
@@ -2475,6 +2581,30 @@ const ISO_LANG_MAP = {
       {/* Ambient Backlight Glow Canvas */}
       <div className="player-ambient-backlight" aria-hidden="true" />
 
+      {/* Portrait cinematic backdrop (2.11.4). The cinematic presentation fits
+          the FULL frame to the screen width and centres it, so the top/bottom
+          space is filled with the title's own poster — blurred, scaled and
+          darkened in CSS — instead of black bars. Static image + static filter
+          (no second <video>, no per-frame decode; the 60fps root-filter rule
+          only covers filters on the video's ancestors, and this layer is a
+          sibling behind it). Falls back to the theme gradient when a title has
+          no artwork. */}
+      {isPortrait && effectiveViewMode === 'cinematic' && (
+        <div className="ply-portrait-ambient" aria-hidden="true">
+          {ambientPosterUrl && (
+            <img
+              className="ply-portrait-ambient-img"
+              src={ambientPosterUrl}
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+              decoding="async"
+            />
+          )}
+          <span className="ply-portrait-ambient-veil" />
+        </div>
+      )}
+
       {/* Video Element */}
       <video
         ref={videoRef}
@@ -2484,6 +2614,16 @@ const ISO_LANG_MAP = {
         autoPlay
         crossOrigin="anonymous"
         onContextMenu={(e) => e.preventDefault()}
+        onLoadedMetadata={() => {
+          // Portrait presentation is chosen from the SOURCE's aspect ratio:
+          // a vertical/taller-than-wide source fills the screen (cover), a wide
+          // film opens "cinematic" (full frame, no crop). This must be the
+          // real video metadata, never a hardcoded title.
+          const v = videoRef.current;
+          if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+            setVideoAspect(v.videoWidth / v.videoHeight);
+          }
+        }}
         onTimeUpdate={() => {
           if (loading) setLoading(false);
           setCurrentTime(streamStartRef.current + (videoRef.current?.currentTime || 0));
@@ -3148,8 +3288,8 @@ const ISO_LANG_MAP = {
                 cycleViewMode();
                 triggerShowControls();
               }}
-              title={`Screen Size: ${VIEW_MODES.find(m => m.id === effectiveViewMode)?.label || 'Fit to Screen'} (Tap to change)`}
-              aria-label={`Screen Size: ${VIEW_MODES.find(m => m.id === effectiveViewMode)?.label || 'Fit to Screen'}`}
+              title={`Screen Size: ${viewModeLabel} (Tap to change)`}
+              aria-label={`Screen Size: ${viewModeLabel}`}
             >
               {effectiveViewMode === 'cover' ? <Minimize2 size={19} /> : <Maximize2 size={19} />}
             </button>
