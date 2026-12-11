@@ -308,6 +308,8 @@ Timing rows (5, 12) are only valid on an idle PC — see ERR-21/ERR-22.
 | 23 | `node qa/fps-probe.mjs desktop dark 15` | `FPS PROBE: PASS`; rAF missed >8% = WARN; video dropped 0%; prints surface diagnostics |
 | 24 | `node qa/player-visual.mjs` (server on :5000) | `PLAYER VISUAL: PASS` 28/28 - portrait cinematic default = full frame (visible crop >= 90%), size tap = cover, all four popovers inside the viewport with >=12px margins at 360x800 + 390x844, landscape regression, screenshots written |
 | 25 | `curl.exe -s -o NUL -w "%{http_code} %{content_type}" http://localhost:5000/manifest.webmanifest http://localhost:5000/sw.js` and one browser load | 200 `application/manifest+json` + 200 `application/javascript`; browser: `navigator.serviceWorker.controller` non-null after reload, `Page.getInstallabilityErrors` = [] ; inside the APK the SW is NOT registered (Capacitor guard) |
+| 26 | `curl.exe -s http://localhost:5000/api/push/public-key` + `/api/push/status` + `/?open=<id>` in a browser | 65-byte VAPID public key; status shows quietHours + cap + counts (no secrets); deep link opens the title and clears the query |
+| 27 | Downloads: My List header button opens the library; download a short title, pause/resume, play offline, delete | exact byte count on disk, resume from checkpoint, offline playback decodes, delete purges payload + metadata, 44px targets, both themes |
 
 Rows 3–4 also cover the light theme's dark islands, the dock, 44 px targets
 and the Top-10 numerals; `AUDIT_DEBUG=1` saves a zoomed
