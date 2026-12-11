@@ -255,8 +255,61 @@ real HLS failure) needs a browser or device: if unavailable, record it as
 | 3 | `Get-ChildItem server\logs\activity-*.jsonl` | one JSON line per event |
 | 4 | `powershell -File scripts\build-watch-report.ps1` | `watch-report.html`; console `Watches: n … watch time: Xm` |
 | 5 | `node --check server/activity.js` | exit 0 |
+| 6 | `powershell -File scripts\build-version-report.ps1` | `version-report.html`; console `VERSIONS: n installs - x on latest, y behind (...), z web-only` + `NUDGE:` list; ASCII-safe under PS 5.1 |
 
 Privacy: no names, IPs or tokens; duration + percent only while playing. Opt-out
 on the device is `localStorage.vf_activity_opt_out = '1'`. Android/TV report only
 after an APK update — their on-device playback is invisible to the PC.
+
+## 17. Dead-title player fallback (ERR-5, task-10 — 2026-11-24)
+
+| # | Check | Expected |
+|---|---|---|
+| 1 | `curl.exe -s -o NUL -w "%{http_code}" http://localhost:5000/api/moviebox/stream/mb_8518362317992743664` | `404` (dead id) |
+| 2 | Play that dead id in the web UI | player shows "This title isn't available right now" with Back — no Retry loop, no raw error |
+| 3 | Telemetry after the attempt | exactly **one** `player_error` for that mediaId (`title_unavailable/resolve_404` or `video_element`), ≤2 resolve attempts |
+| 4 | `vickyflix_watch_progress` in localStorage | dead id removed |
+| 5 | Re-open the same dead id in the same session | straight to fallback, **no network probe** (`unresolvableIds`) |
+| 6 | A playable title | starts normally (one extra HEAD probe allowed); busy-host 502/504 keeps the generic Retry overlay |
+
+Signature to watch: no new `fx_5ce9398f47111676` events after this ships.
+
+## 18. QA suite (browser harness — `qa/`)
+
+The harness drives a real headless Edge over CDP. It needs no npm packages.
+Point it at a server with `BASE_URL` (default `http://localhost:5000`; for
+pre-restart testing use the sandbox bed described in `qa/README.md`).
+Timing rows (5, 12) are only valid on an idle PC — see ERR-21/ERR-22.
+
+| # | Check | Expected |
+|---|---|---|
+| 1 | `node qa/flows.mjs desktop 1280 900 1 0` | 28/28 PASS (the two timing lines are information only) |
+| 2 | `node qa/flows.mjs mobile 360 800 3 1` | 28/28 PASS |
+| 3 | `node qa/ui-audit.mjs desktop 1280 900 1 0 dark` and `… light`, then `mobile 360 800 3 1 dark` / `light` | every TOTALS line: 0 spills, 0 truncated headings, 0 small targets, 0 broken images, 0 unnamed buttons, **0 text elements below WCAG AA**, 0 console errors |
+| 4 | `node qa/ui-audit.mjs tv 1920 1080 1 0 dark` and `… light` | same as row 3 |
+| 5 | `node qa/perf.mjs desktop dark`, then `node qa/perf.mjs desktop dark warm` | prints byte/timing budget; compare with `docs/audit-2026-12-02.md`, no hard threshold |
+| 6 | `node qa/play-trace.mjs "<a current title>"` | search → detail → stream `200` → video `playing`, first frame < 5 s |
+| 7 | `node qa/catalog-parity.mjs offline` | `CATALOG PARITY: IDENTICAL` |
+| 8 | `node qa/catalog-parity.mjs live` | `CATALOG PARITY: IDENTICAL`, rows > 60,000 (also covers the full-catalog default, ERR-9) |
+| 9 | `node qa/tools/compat-scan.mjs web/dist/assets` and `node qa/tools/compat-scan.selftest.mjs` | both `PASS` — boot JS floor ≤ Chrome 71, player ≤ 66 |
+| 10 | after any `qa/` run: `Get-ChildItem $env:TEMP -Directory -Filter "mf-*"` | no `mf-audit-*` / `mf-probe-*` / `mf-flows-*` / `mf-perf-*` profile folders left |
+| 11 | after any `qa/` run: `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" \| Where-Object { $_.CommandLine -match 'mf-(audit\|probe\|flows\|perf)-' }` | empty — no leaked test browser (ERR-21) |
+| 12 | `curl.exe -s -o NUL -w "%{http_code} %{time_total}" http://127.0.0.1:5000/api/health` | `200` in well under 1 s on an idle PC |
+| 13 | `node qa/security-probe.cjs [base]` | every case `ok` (traversal blocked, SSRF refused, headers present, 1 MB body cap, admin throttle, CORS allowlist) |
+| 14 | `curl.exe -s http://127.0.0.1:5000/api/moviebox/catalog/meta` | `total` above 60,000 |
+| 15 | `node qa/tools/fs-sync-scan.mjs server` | `FS SYNC SCAN: PASS` — 0 flagged; every remaining sync call carries a `fs-sync-scan: ok — <reason>` comment (ERR-23) |
+| 16 | after a server restart, watch one warmer cycle: 13 × `curl.exe -s -o NUL -w "%{time_total}" http://127.0.0.1:5000/api/health` at 2-minute intervals | all `200`, none slower than ~2 s — the 20-minute freeze must be gone (ERR-23) |
+| 17 | `node qa/lookup-parity.mjs` | `LOOKUP PARITY: IDENTICAL` — the id index answers exactly like the old linear scan on every snapshot row |
+| 18 | `node qa/content-filter-parity.mjs` | `IDENTICAL` on the live catalog + synthetic edge cases |
+| 19 | `curl.exe -s http://127.0.0.1:5000/api/app/version?platform=mobile` twice | same `apkSha256` and `fileSize` both times; the second call answers in a few ms (hash is memoised, ERR-23) |
+| 20 | Before ANY APK build: `cd web; npx cap sync android` | output shows `√ update android`; `web/android/app/src/main/assets/public/index.html` mtime equals the current `web/dist` build time — a stale mtime = DO NOT BUILD (ERR-28: 2.11.0 shipped a month-old bundle) |
+| 21 | APK content check (before publishing): copy `app-mobile-release.apk` to a `.zip`, `Expand-Archive`, compare `assets/public/assets` chunk filenames with `web/dist/assets` | main chunk name MATCHES dist's exactly; the release's feature marker present (CH-6+: `ply-mini` in the packaged player chunk); MISMATCH or missing marker = DO NOT SHIP |
+| 22 | `node qa/geometry-audit.cjs` (from the repo root; needs playwright-core, run from `preview/diwali/automation` if deps live there) | search-open/results: 0 text overlaps, modal-geometry-ok; desktop-home: 0 title overlaps; known-OK: scroller-item spills beyond viewport (documented artifact) |
+| 23 | `node qa/fps-probe.mjs desktop dark 15` | `FPS PROBE: PASS`; rAF missed >8% = WARN; video dropped 0%; prints surface diagnostics |
+| 24 | `node qa/player-visual.mjs` (server on :5000) | `PLAYER VISUAL: PASS` 28/28 - portrait cinematic default = full frame (visible crop >= 90%), size tap = cover, all four popovers inside the viewport with >=12px margins at 360x800 + 390x844, landscape regression, screenshots written |
+
+Rows 3–4 also cover the light theme's dark islands, the dock, 44 px targets
+and the Top-10 numerals; `AUDIT_DEBUG=1` saves a zoomed
+as-designed/hidden/forced strip per flagged element under `%TEMP%\mf-shots\`.
+
 

@@ -115,7 +115,7 @@ Dependencies: no new dependency without approval (`DESIGN_SPEC.md` §6). Server:
 ## 4. Safe-change checklist
 
 - [ ] Read `AGENTS.md`, this file and the brief; confirm scope/files; check `git status` if the repo is under version control (today it has no history — take a file copy before a risky edit instead of assuming rollback).
-- [ ] Search `docs/error-register.md` for the area; re-test related prevention cases.
+- [ ] Search `docs/error-register.md` **and `docs/change-register.md`** for the area and every file you will touch; re-test related prevention cases and re-read the blast radius of prior `CH-` rows that touched the same files.
 - [ ] Read every file you will touch plus its immediate imports/callers; for UI read `web/DESIGN_SPEC.md` and the `aurora.css` token block first.
 - [ ] State intent in one message (files, approach, risk). Playback/stream proxy/content filters/OTA/deploy changes need the owner's go-ahead.
 - [ ] Minimal diff, matching style; no unrelated formatting, no new dependency, no new hard-coded host, no secret, no catalog-policy drift.
@@ -123,6 +123,7 @@ Dependencies: no new dependency without approval (`DESIGN_SPEC.md` §6). Server:
 - [ ] Web: `cd web; npm run lint; npm run build`; run the UI matrix (390 / 768 / 1440 px, loading/empty/error/offline, reduced motion, TV focus if touched).
 - [ ] Evidence recorded (commands, exit codes, key output/observations); report files, risks, untested areas per the handoff contract in `Skills/README.md`.
 - [ ] Update `docs/verification.md` for a changed contract; append an `error-register` entry if you fixed a bug.
+- [ ] **Write the `CH-<n>` row in `docs/change-register.md`** (files, why, honest blast radius, checks run). Your lint/build alone is NOT the QA gate — say which `qa/` suites the tester should run against your blast radius, and hand off for the independent pass (G2).
 
 ## 5. Version bump, OTA release and Android/TV builds
 
@@ -133,22 +134,25 @@ Dependencies: no new dependency without approval (`DESIGN_SPEC.md` §6). Server:
 
 Also update that track's `releaseNotes` (same handler) in the same edit; change `apkUrl` only if the download path changes (the modal hard-validates it).
 
-**Build + release (owner present; never unattended):**
+**Build + release (per the standing auto-ship authorization in AGENTS.md
+golden rule 5: once a change passes the independent QA gate the ship is
+automatic; the sequence below is exactly what "ship" means):**
 
 ```powershell
 cd web
 npm run build
-npx cap sync android
+npx cap sync android        # MANDATORY — the APK packages assets/public, not dist (ERR-28)
 cd android
 ./gradlew clean :app:assembleMobileRelease :app:assembleTvRelease
 powershell -ExecutionPolicy Bypass -File .\sign-release.ps1
 ```
 
 1. Use the signed outputs in `web/android/app/build/outputs/apk/{mobile,tv}/release/` (`app-mobile-release.apk`, `app-tv-release.apk`) — never `*-unsigned.apk` or debug builds; verify the signature rather than assuming a filename.
-2. Stage at the repo root: `MovieFlix.apk` (mobile), `MovieFlixTV.apk` (TV), `MovieFlix-Share.apk` (share track — `REQUEST_INSTALL_PACKAGES` is stripped by `web/android/app/src/share/AndroidManifest.xml`). The download routes also fall back to copies in `server/`.
-3. After an owner-approved server restart (only if API code changed), verify `curl.exe -s http://localhost:5000/api/app/version`, `.../api/app/version?platform=tv`, `/download`, `/download/tv`, `/download/share`, and that each track returns its own `packageName`, `versionCode`, `apkSha256`.
-4. Signing is split and partly committed: Gradle's `signingConfigs.movieflix` points at `web/android/keystore/movieflix-release.keystore` and embeds the store/key passwords inline (never quote or edit those values), while `sign-release.ps1` re-signs `*-unsigned.apk` with the rotated key from `%USERPROFILE%\.android\`; reconcile the two stories with the owner. Inspect the output directory after a build; never replace signing material without the owner.
-5. Do not deploy, push to Render or restart production yourself — report what changed and the evidence.
+2. **APK content check before ANY publish** (`docs/verification.md` §18 rows 20–21): copy the APK to a `.zip`, `Expand-Archive`, and confirm `assets/public/assets` chunk names MATCH `web/dist/assets` exactly + the release's feature markers are present. MISMATCH = DO NOT SHIP. This check exists because 2.11.0 shipped a month-old bundle (ERR-28).
+3. Stage at the repo root: `MovieFlix.apk` (mobile), `MovieFlixTV.apk` (TV), `MovieFlix-Share.apk` (share track — `REQUEST_INSTALL_PACKAGES` is stripped by `web/android/app/src/share/AndroidManifest.xml`). The download routes also fall back to copies in `server/` — copy to BOTH.
+4. After the single-instance server restart, verify `curl.exe -s http://localhost:5000/api/app/version`, `.../api/app/version?platform=tv`, `/download`, `/download/tv`, `/download/share`, and that each track returns its own `packageName`, `versionCode`, `apkSha256` — then the atomic git commit + push of the complete verified state (both repos, one snapshot; never push mid-flight trees).
+5. Signing is split and partly committed: Gradle's `signingConfigs.movieflix` points at `web/android/keystore/movieflix-release.keystore` and embeds the store/key passwords inline (never quote or edit those values), while `sign-release.ps1` re-signs `*-unsigned.apk` with the rotated key from `%USERPROFILE%\.android\`; reconcile the two stories with the owner. Inspect the output directory after a build; never replace signing material without the owner.
+6. **`web/dist` is shared state during multi-agent work**: any `npm run build` publishes the WHOLE source tree at that moment — including other agents' half-finished edits. Agents build only for their own verification and must say so; only the LEAD builds for a ship, after the gate. (This is why 2.11.1 was held: half-done 60fps edits were found riding in the bundle.)
 
 ### 5.1 One change → three platforms (what actually reflects where)
 

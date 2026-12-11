@@ -104,6 +104,13 @@ never loosen the brief so a gate can pass.
 - [ ] Endpoint statuses checked; Range/206 and `audioId` if streaming changed;
       `POST /api/moviebox/refresh` still 401 without `x-admin-key`.
 - [ ] UI 390/768/1440 + loading/empty/error states; TV focus if in scope.
+- [ ] **Independent QA gate:** the affected `qa/` suites (§18 rows matching
+      the change's area) are run by someone OTHER than the implementer —
+      the developer's own lint/build is necessary but never sufficient.
+      No independent pass → the change is not done, only unrecorded.
+- [ ] **Change-RAG row:** one `CH-<n>` row in `docs/change-register.md`
+      (files, why, blast radius, gate results) — created by the implementer,
+      countersigned by the tester. Bug fixes also keep their error-register row.
 - [ ] Register prevention cases re-tested; P0/P1 escalated; untested list written.
 - [ ] Failure-watch: incidents auto-fixed only from the allowlist; everything
       else escalated; deploy never automatic.
@@ -119,7 +126,8 @@ never loosen the brief so a gate can pass.
 ### G4 — Close
 
 - [ ] Final report (section 7) delivered, owner decisions at the top.
-- [ ] Register row added/updated for any bug or incident.
+- [ ] Register rows current: error-register for bugs **and** change-register
+      (`CH-<n>`) for every intentional change that shipped in this cycle.
 - [ ] Task board clean; no orphaned `in_progress`; risks and follow-ups explicit.
 
 ## 5. DSH multi-agent mechanics

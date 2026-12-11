@@ -1,4 +1,4 @@
-# Builds a human-friendly "what was watched" report from the activity log.
+﻿# Builds a human-friendly "what was watched" report from the activity log.
 #
 # Shows: per-device (support code, model, version), what was watched and how
 # long, top titles with total watch time, and recent play sessions.
@@ -56,6 +56,10 @@ Get-ChildItem (Join-Path $logDir 'activity-*.jsonl') | Sort-Object Name | ForEac
     }
 }
 $activity = @($activity | Sort-Object { [datetime]$_.ts } -Descending)
+# QA harness traffic is tagged at intake (server/activity.js `qa:true`): it is
+# synthetic, so it must never inflate real watches, Top titles or the device list.
+$qaEvents = @($activity | Where-Object { $_.qa -eq $true })
+$activity = @($activity | Where-Object { $_.qa -ne $true })
 $plays = @($activity | Where-Object { $_.type -eq 'play' })
 $launches = @($activity | Where-Object { $_.type -eq 'app_open' })
 
@@ -219,7 +223,7 @@ $html = @"
 </head>
 <body>
   <h1>MovieFlix - what was watched</h1>
-  <div class="sub">Anonymous device ids only (last 6 chars). Generated $generated &middot; retention 30 days</div>
+  <div class="sub">Anonymous device ids only (last 6 chars). Generated $generated &middot; retention 30 days$(if ($qaEvents.Count -gt 0) { " &middot; $($qaEvents.Count) QA harness events excluded" })</div>
   <div class="stats">
     <div class="stat"><b>$totalWatches</b><span>watches</span></div>
     <div class="stat"><b>$totalTitles</b><span>different titles</span></div>
@@ -249,4 +253,5 @@ $html = @"
 $html | Out-File -FilePath $outFile -Encoding UTF8
 Write-Output "Report written: $outFile"
 Write-Output ("Watches: {0}  titles: {1}  devices: {2}  watch time: {3}" -f $totalWatches, $totalTitles, $totalDevices, (Format-Duration $totalWatchSeconds))
+Write-Output ("QA harness events excluded: {0}" -f $qaEvents.Count)
 if ($Open) { Start-Process $outFile }

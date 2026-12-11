@@ -8,11 +8,12 @@ watched, on which device, and for how long** — anonymously.
 | Records | Refuses |
 |---|---|
 | anonymous `installId` (e.g. `VF-4A9C21`) | names, emails, phone numbers |
-| friendly device model from the user-agent (`Android / SM-S918B`, `Android TV / AFTMM`, `iPhone`, `Windows / Chrome`) | serial numbers, unique hardware ids, IP addresses |
+| friendly device model from the user-agent (`Android / SM-S918B`, `Android TV / AFTMM`, `iPhone`, `Windows / Chrome`) | serial numbers, unique hardware ids |
 | platform (`android` / `tv` / `web`) and app version | passwords, tokens, `.env` values |
 | `mediaId` + title (+ season/episode) | search queries |
-| **watch duration** (`watchedSeconds`) and **percent watched** | device location |
+| **watch duration** (`watchedSeconds`) and **percent watched** | precise GPS / device location |
 | one `app_open` heartbeat per launch (device + version) | anything that identifies the person |
+| **client network address (`ip`)** — added by owner instruction 2026-12-10; derived server-side only (CF-Connecting-IP → X-Forwarded-For → socket), the client body can never set or spoof it | client-supplied `ip` fields (rejected — not in the event whitelist) |
 
 Playback time counts only while the video is actually playing — paused,
 seeking and buffering are excluded client-side. Retention: 30 days
@@ -31,7 +32,8 @@ VideoPlayer ──► web/src/activity.js (queue, dedupe, batch)
               scripts/build-watch-report.ps1 ──► server/logs/watch-report.html
 ```
 
-Event types (same `playId` groups one playback session):
+Event types (same `playId` groups one playback session; every event also gets
+the server-derived `ip` — client bodies cannot set or spoof it):
 
 ```json
 {"type":"play",         "playId":"ply_x1","mediaId":"mb_500","title":"Festival Movie","se":1,"ep":2,

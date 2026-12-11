@@ -72,6 +72,25 @@ Invoke-RestMethod "$b/api/moviebox/search?q=love"; Invoke-RestMethod "$b/api/mov
 
 PASS: lint/build exit 0 and `web/dist/index.html` rewritten; health `status:"ok"` count >0; both OTA tracks `200` with correct package ids; `/api/movies` returns `{movies:[], discontinued:true}` (intentional).
 
+### 3a. The change cross-check (independent QA gate — your core duty)
+
+For EVERY dispatched change (`CH-` row in `docs/change-register.md`), the
+tester — never the implementer — must:
+
+1. Read the change's blast-radius list (what it can break), not just its intent.
+2. Run the matching `qa/` suites from the §18 matrix against the real build
+   (e.g. player changes → `flows` desktop+mobile, `ui-audit` on the affected
+   screen class + themes, `play-trace`; server catalog changes →
+   `catalog/content-filter/lookup parity`, `security-probe`, `fs-sync-scan`).
+3. Re-run the `verification.md` rows whose files the change touched
+   (§6 subtitles, §17 dead-title fallback, …) plus the register prevention
+   cases for that area.
+4. Countersign the change-register row's QA-gate column with one-liners
+   (`flows mobile 28/28`, `ui-audit mobile dark: 0 spills`). A missing or
+   failed gate keeps the change `in-progress` — it is not done.
+
+The implementer's lint/build is necessary but never sufficient.
+
 ## 4. Test matrix (steps → expected; a miss becomes a bug per §8)
 
 ### 4.1 Content & discovery

@@ -31,6 +31,13 @@ resolves MovieBox catalog/streams, subtitles, audio tracks and OTA updates.
 5. **Ask before anything destructive or public:** deploys, pushing to Render,
    restarts of a live server, deleting media/cache/APKs, rotating keys,
    changing content filters.
+   **Owner standing authorization (2026-12-10, "auto shipping"):** once a
+   change passes the independent QA gate, the ship is automatic — version bump
+   (both files), build, APK build/copy, single-instance server restart, git
+   commit + push — reported after the fact in the digest, no per-step ask.
+   Still requiring an explicit owner ask: content-policy changes, key
+   rotation, deleting media/cache, and Render pushes beyond the normal
+   `main` deploy flow.
 6. **Leave the environment alone:** don't touch `node_modules/`, `server/cache/`,
    media directories, `.apk`/`.ipk` artifacts or signing files unless the task
    is explicitly about them.
@@ -51,7 +58,7 @@ resolves MovieBox catalog/streams, subtitles, audio tracks and OTA updates.
 | `web/android/` | Capacitor Android project; `RELEASE_SIGNING.md` is the release build procedure |
 | `web/dist/` | Vite build output; served by Express in production (`WEB_DIST` in `server/index.js`) |
 | `Skills/` | agent role playbooks + index (`Skills/README.md`) |
-| `docs/` | verification commands (`verification.md`) and error memory (`error-register.md`) |
+| `docs/` | verification commands (`verification.md`), error memory (`error-register.md`) and change memory (`change-register.md`) |
 | `docs/telemetry.md` | failure-event contract + capture design; stages 1/2/4 implemented, Android install outcome still planned |
 | `*.bat` / `*.vbs` | Windows start/watchdog scripts (server + cloudflared tunnel) |
 | `*.apk` / `*.ipk` | release artifacts served by `/download*` endpoints |
@@ -78,6 +85,11 @@ npm run dev            # http://localhost:5173
 
 Android/TV builds: see `web/android/RELEASE_SIGNING.md` (requires the external
 signing key; never run a release build without the owner present).
+**Mandatory packaging steps (ERR-28):** run `npx cap sync android` immediately
+before every `assembleRelease` — the APK packages `assets/public`, not
+`web/dist` — and pass the APK content check (`docs/verification.md` §18 rows
+20–21: packaged chunk names must equal dist's) before publishing. The 2.11.0
+APK shipped a month-old bundle because these steps were missing.
 
 APK test loop: `scripts\android-emulator.ps1 -Action test` installs the debug
 APK on the existing AVD and prints logcat. Run it from a **normal PowerShell
@@ -106,6 +118,7 @@ curl.exe -s http://localhost:5000/api/health
 | Need | Load |
 |---|---|
 | Route a request, plan, assign, gate | `Skills/orchestrator.md` |
+| Platform ownership: website / phone app / TV app | `Skills/teams.md` (Teams WEB / APP / TV — same RAG, same gates, per-platform QA) |
 | Product facts, platforms, architecture, constraints | `Skills/project-domain.md` |
 | Write the code (backend / web / mobile-TV) | `Skills/developer.md` |
 | Visual + UX work | `Skills/designer.md` |
@@ -145,7 +158,12 @@ touching an area that broke before.
 - [ ] `node --check` passes on every changed `server/*.js`; smoke endpoints pass.
 - [ ] UI matches `DESIGN_SPEC.md` (tokens, `<Poster>`, states, 44px targets).
 - [ ] No secrets, no new hard-coded hosts, no content-policy regressions.
-- [ ] Evidence recorded (commands + results); error register updated if a bug.
+- [ ] **Independent QA gate:** affected `qa/` suites (§18) run by someone other
+      than the implementer; `CH-<n>` row written in `docs/change-register.md`
+      with blast radius and gate results. The implementer's lint/build alone is
+      never sufficient.
+- [ ] Evidence recorded (commands + results); error register updated if a bug;
+      change register updated for every intentional change.
 - [ ] Changed files and risks reported to the user.
 
 ## Known gaps and verified defects
@@ -153,7 +171,12 @@ touching an area that broke before.
 - Two local git repos exist: `server/` (remote `vikyflix-server`) and `web/` —
   there is no repo for root-level `docs/`, `Skills/` or `scripts/` yet. Commit in
   the matching repo before risky edits.
-- No automated test suite; verification is build + API smoke + manual matrix.
+- The QA suite in `qa/` is the automated layer: browser behaviour flows,
+  pixel/contrast audits (three screen classes × both themes), catalog and
+  filter parity, a security probe, compatibility and fs-sync scanners.
+  Commands and expected results: `docs/verification.md` §18; usage and the
+  contrast method: `qa/README.md`. Device (Android/TV) cases stay manual —
+  no emulator result is claimed without a device.
 - Failure telemetry is live for web + server (`server/telemetry.js`,
   `web/src/telemetry.js`): events land in `server/logs/telemetry-*.jsonl`, and a
   signature crossing a threshold (or any P0 class) writes
@@ -161,11 +184,14 @@ touching an area that broke before.
   install **outcome** (cancel/signature/parse) — the native state machine stops
   at `installing`. `npm run build` fails inside the DSH sandbox (Vite spawns a
   helper → EPERM); run it with wider access.
-- `web/src/App.jsx` calls undefined `setShowIntro` (line ~1191) and
-  `fetchAdminStats` (line ~1229): replay-intro and the boot "Retry Connection"
-  action throw. Flagged by the designer pass; fix with owner approval.
-- The client still calls removed local-library routes (`/api/movies/:id`,
-  `/api/stream/*`, embedded-VTT, thumbnails); they 404 by design.
+- `web/src/App.jsx` once rendered handlers for undefined `setShowIntro` /
+  `fetchAdminStats` (ERR-4, fixed 2026-11-13): replay-intro now reloads the
+  page and the offline Retry calls `fetchMovies()`. Console must stay clean of
+  those ReferenceErrors (`docs/verification.md` §18 row 3).
+- `web/src/VideoPlayer.jsx` still builds legacy `/api/stream/:id/index.m3u8`
+  and `/api/stream/:id/stop` URLs for non-MovieBox media; the server defines
+  no such routes (only a CORS middleware on that prefix), so they 404 by
+  design. MovieBox playback uses `/api/moviebox/stream/:id`.
 - The UI stacks three CSS layers — legacy `web/src/App.css`, Aurora tokens in
   `aurora.css`, and `premium.css` re-tinting with `!important`. Say which layer
   a style change edits, or the next fix fights the last one.

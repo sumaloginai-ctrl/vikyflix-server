@@ -21,7 +21,8 @@ param(
     [string]$Flavor = 'mobile',
     [string]$Apk,
     [int]$LogcatSeconds = 8,
-    [switch]$ShowWindow
+    [switch]$ShowWindow,
+    [switch]$AllowSoftwareEmulation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,21 +44,30 @@ $adb = Join-Path $sdk 'platform-tools\adb.exe'
 $emulator = Join-Path $sdk 'emulator\emulator.exe'
 if (-not (Test-Path $adb)) { throw "adb not found at $adb" }
 
-# Hardware acceleration (WHPX / AEHD / HAXM) is optional for a smoke test.
-# When no hypervisor driver is installed the emulator refuses to start unless
-# it is told to fall back to software emulation — which is slow, so the boot
-# timeout has to be much longer.
+# Hardware acceleration (WHPX / AEHD) is REQUIRED. Software emulation
+# (qemu -accel off) crashes on this PC (unhandled win32 exception in
+# qemu-system-x86_64-headless), so refuse it unless explicitly forced.
 $accelArgs = @()
 $bootTimeout = 240
+$hardwareAccel = $true
 try {
     $accel = (& $emulator -accel-check 2>&1 | Out-String)
-    if ($accel -match 'not installed|requires hardware acceleration|HAXM is not installed') {
-        $accelArgs = @('-accel', 'off')
-        $bootTimeout = 600
-    }
+    if ($accel -match 'not installed|requires hardware acceleration|HAXM is not installed') { $hardwareAccel = $false }
 } catch {
+    $hardwareAccel = $false
+}
+if (-not $hardwareAccel) {
+    if (-not $AllowSoftwareEmulation) {
+        Write-Warning 'Android emulator cannot run: hardware acceleration is unavailable.'
+        Write-Warning 'Intel VT-x is disabled in the BIOS (or the emulator hypervisor driver is not installed).'
+        Write-Warning "Fix: reboot -> BIOS -> enable 'Intel Virtualization Technology' (VT-x) -> save -> re-run this script."
+        Write-Warning 'Alternative: plug in a phone (USB debugging + Allow prompt) and use -Action install/logcat.'
+        Write-Warning 'Pass -AllowSoftwareEmulation only if you accept that qemu crashes on this machine.'
+        exit 2
+    }
+    Write-Warning 'Software emulation forced (-AllowSoftwareEmulation): slow and known to crash qemu here.'
     $accelArgs = @('-accel', 'off')
-    $bootTimeout = 600
+    $bootTimeout = 900
 }
 
 # The emulator must write under %USERPROFILE%\.android; the DSH sandbox denies
@@ -86,6 +96,7 @@ function Invoke-Adb {
 function Get-DeviceState {
     $lines = & $adb devices 2>$null | Select-Object -Skip 1 | Where-Object { $_ -match '\S' }
     if (-not $lines) { return 'no-device' }
+    if ($lines -match 'unauthorized') { return 'unauthorized' }
     if ($lines -match 'emulator-\d+\s+device') { return 'emulator' }
     if ($lines -match '\s+device$') { return 'device' }
     return 'unavailable'
@@ -109,7 +120,12 @@ function Wait-AdbBoot {
 
 function Start-Emulator {
     $state = Get-DeviceState
-    if ($state -eq 'emulator') { Write-Output "Emulator already running ($state)."; return }
+    if ($state -eq 'emulator') { Write-Output 'Emulator already running.'; return }
+    if ($state -eq 'device') { Write-Output 'Physical device connected - skipping emulator.'; return }
+    if ($state -eq 'unauthorized') {
+        Write-Warning "A phone is connected but not authorized: on the phone tap 'Allow USB debugging', then re-run."
+        exit 2
+    }
     $avds = & $emulator -list-avds 2>$null
     if ($avds -notcontains $Avd) { throw "AVD '$Avd' not found. Available: $($avds -join ', ')" }
     $windowArg = if ($ShowWindow) { '-no-snapshot' } else { '-no-window' }

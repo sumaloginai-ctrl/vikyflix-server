@@ -1,4 +1,18 @@
 # Root ignore rules. Subfolders have their own .gitignore too.
+#
+# This root repo tracks the agent workflow only: AGENTS.md, docs/, Skills/,
+# scripts/ and the qa/ harness code. The two applications are separate repos
+# (server/ -> GitHub vikyflix-server, web/ -> GitHub branch web) and are
+# ignored here so a root commit can never half-capture them.
+
+# --- Repositories are split on purpose -----------------------------------
+server/
+web/
+backups/
+preview/
+promo/
+.ui-shots/
+.mimosa/
 
 # Dependencies and build output
 node_modules/
@@ -9,10 +23,14 @@ web/android/build/
 web/android/.gradle/
 web/android/local.properties
 
-# Runtime data and logs
+# Runtime data and logs (never commit)
 server/cache/
+server/logs/
+qa/shots/
 *.log
 *.tmp
+temp/
+tmp/
 
 # Secrets and signing material
 .env
@@ -38,14 +56,10 @@ Thumbs.db
 *.apk
 *.ipk
 *.aab
+*.zip
 
-# --- Repositories are split on purpose -----------------------------------
-# Backend + release artifacts live in the `server/` git repo (GitHub `main`).
-# Frontend lives in the `web/` git repo (GitHub branch `web`).
-# This root repo only tracks the agent workflow: AGENTS.md, Skills/, docs/,
-# scripts/ and this file (GitHub branch `workspace`).
-server/
-web/
-backups/
-promo/
-.ui-shots/
+# Credentials (never commit)
+Skills/key.txt
+**/key.txt
+**/*.key
+**/.env
