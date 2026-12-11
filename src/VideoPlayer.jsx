@@ -12,7 +12,6 @@ import {
   Play,
   Pause,
   PictureInPicture,
-  PictureInPicture2,
   RotateCcw,
   Volume2,
   VolumeX,
@@ -128,6 +127,22 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       return 'cover';
     }
   });
+  // Portrait playback (owner field report 2026-12-11, "reels-like"): a phone
+  // held vertically must FILL the screen edge-to-edge (cover, sides cropped)
+  // instead of letterboxing a 16:9 strip. The stored view-mode preference was
+  // last written in landscape, so it must not force "contain" back on open in
+  // portrait: the effective mode below defaults to cover whenever the device
+  // is portrait. The override is session-scoped and is set ONLY when the user
+  // taps the size control while portrait; rotating back to landscape drops it
+  // and the stored landscape preference takes over exactly as before.
+  const [isPortrait, setIsPortrait] = useState(() => {
+    if (typeof window.matchMedia !== 'function') {
+      return window.innerHeight >= window.innerWidth;
+    }
+    return window.matchMedia('(orientation: portrait)').matches;
+  });
+  const [portraitViewOverride, setPortraitViewOverride] = useState(null);
+  const effectiveViewMode = isPortrait ? (portraitViewOverride || 'cover') : viewMode;
   const [selectedQuality, setSelectedQuality] = useState('auto');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
@@ -803,6 +818,19 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     triggerShowControls();
   }, [triggerShowControls]);
 
+  // Portrait size control: the stored `viewMode` belongs to landscape (writing
+  // it from portrait would change what landscape opens with next time), so a
+  // tap while portrait records a session-scoped override instead. On a tall
+  // screen only two presentations make sense: cover (default, Reels-style
+  // fill) and contain (the user's explicit "Fit to Screen" letterbox).
+  const choosePortraitViewMode = useCallback((mode) => {
+    setPortraitViewOverride(mode);
+    const found = VIEW_MODES.find(m => m.id === mode);
+    setViewToast(found ? found.label : mode);
+    setTimeout(() => setViewToast(null), 1400);
+    triggerShowControls();
+  }, [triggerShowControls]);
+
   const handleViewModeChange = useCallback((mode) => {
     setViewMode(mode);
     try {
@@ -816,16 +844,24 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   }, [triggerShowControls]);
 
   const toggleViewModeFitFill = useCallback(() => {
+    if (isPortrait) {
+      choosePortraitViewMode(effectiveViewMode === 'cover' ? 'contain' : 'cover');
+      return;
+    }
     const nextMode = viewMode === 'cover' ? 'contain' : 'cover';
     handleViewModeChange(nextMode);
-  }, [viewMode, handleViewModeChange]);
+  }, [isPortrait, effectiveViewMode, choosePortraitViewMode, viewMode, handleViewModeChange]);
 
   const cycleViewMode = useCallback(() => {
+    if (isPortrait) {
+      choosePortraitViewMode(effectiveViewMode === 'cover' ? 'contain' : 'cover');
+      return;
+    }
     const ids = VIEW_MODES.map(m => m.id);
     const currIdx = ids.indexOf(viewMode);
     const nextIdx = (currIdx + 1) % ids.length;
     handleViewModeChange(ids[nextIdx]);
-  }, [viewMode, handleViewModeChange]);
+  }, [isPortrait, effectiveViewMode, choosePortraitViewMode, viewMode, handleViewModeChange]);
 
   const handleQualityChange = useCallback((q) => {
     if (q === selectedQuality) {
@@ -1876,6 +1912,37 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     };
   }, [triggerShowControls]);
 
+  // Portrait/landscape tracker for the Reels-style portrait player. matchMedia
+  // is exactly the expression player.css uses in its `@media (orientation:
+  // portrait)` block, so the JS view-mode decision and the CSS layout can never
+  // disagree. Rotating back to landscape clears the portrait-only override —
+  // the stored landscape view mode takes over again (unchanged semantics).
+  useEffect(() => {
+    const mq = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(orientation: portrait)')
+      : null;
+    const sync = () => {
+      const portrait = mq ? mq.matches : (window.innerHeight >= window.innerWidth);
+      setIsPortrait(prev => (prev === portrait ? prev : portrait));
+      if (!portrait) setPortraitViewOverride(null);
+    };
+    sync();
+    window.addEventListener('orientationchange', sync);
+    window.addEventListener('resize', sync);
+    if (mq) {
+      if (mq.addEventListener) mq.addEventListener('change', sync);
+      else if (mq.addListener) mq.addListener(sync);
+    }
+    return () => {
+      window.removeEventListener('orientationchange', sync);
+      window.removeEventListener('resize', sync);
+      if (mq) {
+        if (mq.removeEventListener) mq.removeEventListener('change', sync);
+        else if (mq.removeListener) mq.removeListener(sync);
+      }
+    };
+  }, []);
+
   // ------------------------------------------------------------------
   // Episode navigation
   // ------------------------------------------------------------------
@@ -2189,7 +2256,7 @@ const ISO_LANG_MAP = {
   };
 
   const getVideoClasses = () => {
-    switch (viewMode) {
+    switch (effectiveViewMode) {
       case 'cover':
         return 'pro-video mode-cover';
       case 'fill':
@@ -3048,7 +3115,15 @@ const ISO_LANG_MAP = {
               />
             </div>
 
-            {/* Miniplayer — shrink to the floating window (swipe down too) */}
+            {/* Miniplayer — the ONE visible picture control on the phone.
+                In-app minimize (also swipe-down on the player surface).
+                The separate native system-PiP button was removed (owner
+                2026-12-11: two buttons doing the same job): system PiP still
+                auto-triggers when the user presses Home while a video plays
+                (MainActivity.onUserLeaveHint + the setPlaybackActive flag),
+                so a manual enterPip() button was redundant with this one.
+                The vf-pip-change listener and the setPlaybackActive calls are
+                untouched. */}
             {onMinimizeRequest && !titleUnavailable && (
               <button
                 className="ctrl-icon-btn ply-mini-btn"
@@ -3063,27 +3138,9 @@ const ISO_LANG_MAP = {
               </button>
             )}
 
-            {/* Native Android PiP — window.VFPipNative exists only in the
-                phone APK, so browsers and the TV flavor never even render
-                this button. enterPip() asks the OS for the 16:9 floating
-                window; the transition itself arrives via the vf-pip-change
-                listener, which hides the chrome. */}
-            {window.VFPipNative != null && (
-              <button
-                className="ctrl-icon-btn ply-native-pip-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  try { window.VFPipNative?.enterPip(); } catch (err) {}
-                  triggerShowControls();
-                }}
-                title="Picture in Picture"
-                aria-label="Enter picture in picture"
-              >
-                <PictureInPicture2 size={19} />
-              </button>
-            )}
-
-            {/* Single Screen Size & Fit Control (Bottom Right) */}
+            {/* Single Screen Size & Fit Control (Bottom Right). In portrait it
+                cycles cover (Reels fill) <-> contain (explicit fit) for this
+                session; in landscape it keeps the stored fit/fill/16:9 cycle. */}
             <button
               className="ctrl-icon-btn ply-fullscreen-btn"
               onClick={(e) => {
@@ -3091,10 +3148,10 @@ const ISO_LANG_MAP = {
                 cycleViewMode();
                 triggerShowControls();
               }}
-              title={`Screen Size: ${VIEW_MODES.find(m => m.id === viewMode)?.label || 'Fit to Screen'} (Tap to change)`}
-              aria-label={`Screen Size: ${VIEW_MODES.find(m => m.id === viewMode)?.label || 'Fit to Screen'}`}
+              title={`Screen Size: ${VIEW_MODES.find(m => m.id === effectiveViewMode)?.label || 'Fit to Screen'} (Tap to change)`}
+              aria-label={`Screen Size: ${VIEW_MODES.find(m => m.id === effectiveViewMode)?.label || 'Fit to Screen'}`}
             >
-              {viewMode === 'cover' ? <Minimize2 size={19} /> : <Maximize2 size={19} />}
+              {effectiveViewMode === 'cover' ? <Minimize2 size={19} /> : <Maximize2 size={19} />}
             </button>
           </div>
         </div>

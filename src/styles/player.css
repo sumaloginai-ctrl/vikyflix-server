@@ -1706,54 +1706,117 @@
    ========================================================================== */
 
 @media (orientation: portrait) {
-  /* Video: fills the width on a 16:9 stage, vertically centered by the
-     root's centered flex. Every view mode collapses to this presentation —
-     "cover" would crop a widescreen frame to meaninglessness on a tall
-     screen and "fill" would distort it. */
+  /* ------------------------------------------------------------------
+     Reels-style vertical playback (owner field report 2026-12-11).
+     ------------------------------------------------------------------
+     The 2.11.2 block that lived here collapsed EVERY view mode to a
+     centered 16:9 `contain` strip (width 100%, height auto, aspect-ratio
+     16/9): that rule WAS the huge black bars the owner reported —
+     "wat kind of vertical fix is this — I was asking the REELS-like video
+     playing". Portrait playback now fills the screen edge-to-edge with
+     `cover` (the sides are cropped, which is expected and desired). The
+     user can still ask for the letterboxed presentation: tapping the size
+     control while portrait sets the session override in VideoPlayer.jsx,
+     which swaps the class to `.mode-contain` — handled below. Landscape
+     rules above are untouched; this block is portrait-only. */
   .pro-player-root .pro-video,
-  .pro-player-root .pro-video.mode-contain,
   .pro-player-root .pro-video.mode-cover,
   .pro-player-root .pro-video.mode-fill,
   .pro-player-root .pro-video.mode-widescreen {
     width: 100%;
-    height: auto;
-    max-height: 100%;
-    aspect-ratio: 16 / 9;
+    height: 100%;
+    max-height: none;
+    aspect-ratio: auto;
+    object-fit: cover; /* fill the portrait screen, crop the sides */
+  }
+
+  /* Explicit "Fit to Screen" chosen WHILE portrait: letterbox instead of
+     crop. Never applied on open — the effective portrait mode starts at
+     cover regardless of the stored landscape preference. */
+  .pro-player-root .pro-video.mode-contain {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    aspect-ratio: auto;
     object-fit: contain;
   }
 
-  /* Title / episode block rides in the letterbox ABOVE the video stage
-     instead of floating over the artwork. max() keeps it on screen when
-     the letterbox is too short. */
+  /* --- Top chrome: TWO rows (2.11.2 squeezed 7 controls into one) ----
+     Row 1: back arrow + single-line, ellipsised title.
+     Row 2: audio / quality / speed / subtitles / Close icon cluster.
+     Safe-area top, 16px sides, 12px gaps, every target >= 44px. */
   .pro-player-root .player-top-bar {
-    top: max(0px, calc((100vh - (100vw * 9 / 16)) / 2 - 64px));
-    top: max(0px, calc((100dvh - (100dvw * 9 / 16)) / 2 - 64px));
-    padding-bottom: 0.6rem;
+    top: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px 12px;
+    padding:
+      max(8px, env(safe-area-inset-top, 0px))
+      16px
+      10px;
+    /* Full-bleed video puts the chrome over arbitrary picture content, so the
+       portrait scrim has to carry both rows (the old letterbox used to give
+       the bar a black backdrop for free). */
+    background: linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.94) 0%,
+      rgba(0, 0, 0, 0.78) 58%,
+      rgba(0, 0, 0, 0.42) 86%,
+      transparent 100%
+    );
   }
 
-  /* Toast + unmute pill hover just above the video stage. */
-  .pro-player-root .view-mode-toast,
-  .pro-player-root .unmute-banner-pill {
-    top: max(76px, calc((100vh - (100vw * 9 / 16)) / 2 - 56px));
-    top: max(76px, calc((100dvh - (100dvw * 9 / 16)) / 2 - 56px));
+  /* The top controls now float over live picture, so each one carries its own
+     dark glass surface — a 8% white wash (the landscape default) disappears
+     over a bright frame. White icons on 72% black glass keep ~9:1 contrast
+     even over a white video. */
+  .pro-player-root .player-back-btn,
+  .pro-player-root .top-bar-quick-actions .ply-action-btn,
+  .pro-player-root .top-bar-quick-actions .quick-top-btn {
+    background: rgba(8, 10, 18, 0.72);
+    border-color: rgba(255, 255, 255, 0.22);
   }
 
-  /* One-handed comfort: a roomier bottom bar with a heavier scrub head,
-     a larger main transport button, and full 44px targets on the top
-     quick actions (they are 40px in landscape). */
-  .pro-player-root .player-bottom-bar {
-    padding-top: 2.5rem;
-    gap: 0.55rem;
+  /* Row 1 — full width: back button + one-line title. */
+  .pro-player-root .top-title-info {
+    order: 1;
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    gap: 12px;
   }
 
-  .pro-player-root .ply-play-btn {
-    width: 62px;
-    height: 62px;
-    min-width: 62px;
+  .pro-player-root .top-title-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
-  .pro-player-root .ply-action-row {
-    gap: 0.45rem;
+  .pro-player-root .top-title-wrap h3 {
+    width: 100%;
+    max-width: 100%;
+    font-size: var(--fs-heading);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Row 2 — the icon cluster. `space-between` + a 12px `gap` keeps the
+     cluster flush with the 16px gutters on both edges while never letting
+     two targets sit closer than 12px (the free space is distributed
+     evenly: ~16.8px per gap at 360px width). flex-wrap only matters on a
+     really narrow (<=340px) phone; the fallback at the end of this block
+     turns "Close" into an icon-only 44px target there. */
+  .pro-player-root .top-bar-quick-actions {
+    order: 2;
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
   }
 
   .pro-player-root .top-bar-quick-actions .ply-action-btn {
@@ -1761,8 +1824,57 @@
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+    padding: 0;
   }
 
+  .pro-player-root .top-bar-quick-actions .quick-top-btn {
+    min-height: 44px;
+    padding: 0 0.8rem;
+  }
+
+  /* Transients sit BELOW the two-row top bar instead of over it (their base
+     values assumed a single top row). */
+  .pro-player-root .view-mode-toast,
+  .pro-player-root .unmute-banner-pill,
+  .pro-player-root .speed-2x-badge-pill {
+    top: max(128px, calc(env(safe-area-inset-top, 0px) + 116px));
+  }
+
+  /* --- Bottom chrome --------------------------------------------------
+     Scrubber full width, then one aligned row: elapsed/duration on the
+     left, the action icons evenly right-aligned. 16px sides, 12px gaps
+     between the right-side icons so two of them never overflow at 360px. */
+  .pro-player-root .player-bottom-bar {
+    gap: 10px;
+    padding:
+      2.25rem
+      16px
+      max(12px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .pro-player-root .controls-row {
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .pro-player-root .ctrl-group-right {
+    gap: 12px;
+    flex-wrap: nowrap;
+  }
+
+  .pro-player-root .ctrl-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .pro-player-root .time-display {
+    font-size: var(--fs-meta);
+    white-space: nowrap;
+  }
+
+  /* One-handed comfort: heavier scrub head (unchanged 2.11.2 intent). */
   .pro-player-root .timeline-slider::-webkit-slider-thumb {
     width: 18px;
     height: 18px;
@@ -1771,6 +1883,19 @@
 
   .pro-player-root .timeline-slider:active::-webkit-slider-thumb {
     transform: scale(1.3);
+  }
+}
+
+/* Very narrow phones: the "Close" label yields to a 44px icon-only target
+   instead of pushing the top icon row off-screen. Portrait only. */
+@media (orientation: portrait) and (max-width: 340px) {
+  .pro-player-root .player-top-bar .quick-top-btn {
+    width: 44px;
+    padding: 0;
+  }
+
+  .pro-player-root .player-top-bar .quick-top-btn span {
+    display: none;
   }
 }
 
