@@ -351,6 +351,66 @@
   transform: translateY(0);
 }
 
+/* --------------------------------------------------------------------------
+   Subtitles — custom cue layer
+   --------------------------------------------------------------------------
+   The browser paints native <track> cues in its own box flush with the bottom
+   edge of the media element. In this edge-to-edge player that box sits under
+   the seek bar/transport row, so dialogue was half-covered and the second
+   line was clipped by the viewport. VideoPlayer.jsx turns the track "hidden"
+   and paints its active cues here instead, lifted clear of the chrome while
+   it is on screen. */
+
+.pro-player-root .ply-subtitle-layer {
+  position: absolute;
+  left: 50%;
+  bottom: calc(2.2rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 30; /* below the bars (40) and menus (60), above the video (2) */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: min(92%, 62rem);
+  pointer-events: none;
+  text-align: center;
+  transition: bottom var(--dur-base) var(--ease-out);
+}
+
+/* The visible transport row needs roughly the lower 8rem of the frame; lift
+   the cues above it, then let them drop toward the frame edge when the chrome
+   auto-hides. */
+.pro-player-root.chrome-visible .ply-subtitle-layer {
+  bottom: calc(8.4rem + env(safe-area-inset-bottom, 0px));
+}
+
+.pro-player-root .ply-subtitle-line {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.22em 0.62em;
+  border-radius: 0.38em;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: clamp(0.95rem, 1.55vw, 1.6rem);
+  font-weight: 600;
+  line-height: 1.34;
+  letter-spacing: 0.01em;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* Phone portrait: the transport row wraps to two lines, so the cue layer
+   needs a little more clearance while the chrome is visible. */
+@media (orientation: portrait) and (max-width: 768px) {
+  .pro-player-root.chrome-visible .ply-subtitle-layer {
+    bottom: calc(9.2rem + env(safe-area-inset-bottom, 0px));
+  }
+  .pro-player-root .ply-subtitle-line {
+    font-size: clamp(1rem, 4vw, 1.35rem);
+  }
+}
+
 /* --- 1 · Seek bar ------------------------------------------------------- */
 
 .pro-player-root .progress-timeline-wrapper {

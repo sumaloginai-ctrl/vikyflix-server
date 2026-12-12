@@ -2765,6 +2765,65 @@ const ISO_LANG_MAP = {
         : `${API_BASE}${activeSubtitle.url}`)
     : null;
 
+  // ---- Subtitle cue layer -------------------------------------------------
+  // Native <track> captions are painted by the browser in its own bottom-edge
+  // box: the seek bar and transport row sit on top of them, the second line
+  // can fall past the viewport edge, and the text only surfaced when the
+  // chrome happened to slide away. Keep the track in "hidden" mode (its cues
+  // still fire cuechange) and paint the active text ourselves, clear of the
+  // controls. The track is switched back to "showing" inside OS picture-in-
+  // picture, where only the browser's own caption paint exists.
+  const [subtitleCues, setSubtitleCues] = useState([]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activeSubtitleSrc) {
+      setSubtitleCues([]);
+      return undefined;
+    }
+    const tracks = video.textTracks;
+    const track = tracks.length ? tracks[tracks.length - 1] : null;
+    if (!track) {
+      setSubtitleCues([]);
+      return undefined;
+    }
+
+    const readCues = () => {
+      const active = track.activeCues ? [...track.activeCues] : [];
+      const next = active
+        .map((cue) => {
+          // Cues can carry simple markup (<i>, <b>) and entities; this layer
+          // renders plain text, so decode and strip rather than showing tags.
+          const doc = new DOMParser().parseFromString(`<body>${cue.text || ''}</body>`, 'text/html');
+          return (doc.body.textContent || '').trim();
+        })
+        .filter(Boolean);
+      setSubtitleCues((prev) =>
+        prev.length === next.length && prev.every((line, i) => line === next[i]) ? prev : next
+      );
+    };
+
+    track.mode = 'hidden';
+    track.addEventListener('cuechange', readCues);
+    track.addEventListener('load', readCues);
+    video.addEventListener('seeked', readCues);
+    video.addEventListener('loadeddata', readCues);
+    const onEnterPip = () => { track.mode = 'showing'; };
+    const onLeavePip = () => { track.mode = 'hidden'; readCues(); };
+    video.addEventListener('enterpictureinpicture', onEnterPip);
+    video.addEventListener('leavepictureinpicture', onLeavePip);
+    readCues();
+
+    return () => {
+      track.removeEventListener('cuechange', readCues);
+      track.removeEventListener('load', readCues);
+      video.removeEventListener('seeked', readCues);
+      video.removeEventListener('loadeddata', readCues);
+      video.removeEventListener('enterpictureinpicture', onEnterPip);
+      video.removeEventListener('leavepictureinpicture', onLeavePip);
+    };
+  }, [activeSubtitleSrc]);
+
   // The one and only quality/size indicator lives in the top bar.
   const qualityPool = isOnlineTitle ? ONLINE_QUALITY_OPTIONS : QUALITY_OPTIONS;
   const qualityTag = qualityPool.find(q => q.id === selectedQuality)?.tag || String(selectedQuality).toUpperCase();
@@ -3176,6 +3235,16 @@ const ISO_LANG_MAP = {
           />
         )}
       </video>
+
+      {/* Custom subtitle paint — see the cue-layer effect above. Suppressed
+          while OS picture-in-picture is up, where the native track shows. */}
+      {!pipActive && subtitleCues.length > 0 && (
+        <div className="ply-subtitle-layer" aria-live="off">
+          {subtitleCues.map((line, index) => (
+            <span className="ply-subtitle-line" key={`${index}-${line.slice(0, 32)}`}>{line}</span>
+          ))}
+        </div>
+      )}
 
       {/* Buffering Indicator — branded Beam loader */}
       {loading && !streamError && !titleUnavailable && (
