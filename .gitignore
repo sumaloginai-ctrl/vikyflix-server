@@ -28,3 +28,7 @@ cache/mb_test/
 !watchdog.bat
 !run_service.bat
 !start-vickyflix.bat
+
+# Runtime cache must never be committed (posters, subtitles, push store, catalog).
+cache/
+!cache/.gitkeep
