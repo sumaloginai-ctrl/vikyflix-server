@@ -108,6 +108,8 @@ export default function CastButton({ videoRef, video = null, onToast, className 
     [onToast]
   );
 
+  const knownUnavailable = !!(availability && (availability.supported === false || availability.available === false));
+
   const handleClick = useCallback(async () => {
     if (promptingRef.current) return;
     const handle = handleRef.current;
@@ -124,6 +126,10 @@ export default function CastButton({ videoRef, video = null, onToast, className 
       flash('Casting is on — stop it from the device');
       return;
     }
+    if (knownUnavailable) {
+      flash('No cast devices found — connect a Chromecast to the same Wi-Fi');
+      return;
+    }
     promptingRef.current = true;
     try {
       const result = await handle.prompt();
@@ -131,13 +137,18 @@ export default function CastButton({ videoRef, video = null, onToast, className 
     } finally {
       promptingRef.current = false;
     }
-  }, [flash]);
+  }, [flash, knownUnavailable]);
 
   const active = remoteState === 'connecting' || remoteState === 'connected';
 
+  // The button is shown whenever the browser has the RemotePlayback API, even
+  // when no device is currently discoverable (owner feedback 2026-12-15: "I
+  // didn't see the cast button in the player"). Hiding it made the feature look
+  // absent; instead it stays visible and explains what is missing on tap.
+  // Still hidden during the initial probe (no desktop flash) and inside the
+  // APK/TV WebViews where the API does not exist at all.
   if (!supported) return null;
-  if (!active && availability === null) return null; // probing: no desktop flash
-  if (!active && availability && (availability.supported === false || availability.available === false)) return null;
+  if (!active && availability === null) return null;
 
   const label = active
     ? remoteState === 'connecting'
@@ -146,7 +157,9 @@ export default function CastButton({ videoRef, video = null, onToast, className 
     : 'Cast to a device';
   const title = active
     ? 'Casting — playback is on the remote device'
-    : 'Cast to a TV or speaker';
+    : knownUnavailable
+      ? 'Cast — no devices found nearby'
+      : 'Cast to a TV or speaker';
   const availabilityLabel =
     availability && availability.available === true
       ? 'available'

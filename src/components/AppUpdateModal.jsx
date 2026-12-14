@@ -25,15 +25,42 @@ export default function AppUpdateModal({
   const [updateError, setUpdateError] = useState('');
 
   const pollRef = useRef(null);
+  const busyRef = useRef(false);        // one handleUpdate run at a time (double-tap guard)
+  const handoffRef = useRef(new Set()); // handoff tuples already reported from this mount
+  const stopPoll = () => {
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+  };
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
   if (!updateInfo) return null;
+
+  // Installer-handoff reporting lives ONLY here, called from the user's Update
+  // tap (handleUpdate) — never from render, an effect or a poll tick. Each
+  // (fromVersion, toVersion, channel) tuple is reported at most once per modal
+  // mount; telemetry.js persists the same (installId, from, to, channel) key
+  // so a retry, re-render or later boot cannot emit a second install_started.
+  const reportHandoff = (channel, canInstallApks) => {
+    const fromVersionCode = bridgeVersionCode();
+    const key = `${fromVersionCode}|${updateInfo.versionCode || 0}|${channel}`;
+    if (handoffRef.current.has(key)) return;
+    handoffRef.current.add(key);
+    reportInstallStarted({
+      channel,
+      fromVersionCode,
+      toVersionCode: updateInfo.versionCode,
+      packageName: updateInfo.packageName,
+      canInstallApks
+    });
+  };
 
   // In the native app the update downloads INSIDE the app (as a real .apk
   // in the app cache — no browser, no chance of being renamed to .zip) and
   // Android's installer opens automatically. The browser path below is the
   // web-only fallback.
   const handleUpdate = async () => {
+    if (busyRef.current) return; // ignore a second tap while this run is in flight
+    busyRef.current = true;
+    stopPoll();
     setIsUpdating(true);
     setUpdateError('');
     setUpdateMessage('');
@@ -72,11 +99,16 @@ export default function AppUpdateModal({
         // checksum: a corrupt/transformed download is rejected before install.
         bridge.startApkUpdate(url.toString(), expectedSha, true);
         let lastPct = -1;
+        // The poll only observes the native state. Each terminal branch stops
+        // it first and reports the handoff at most once via reportHandoff; a
+        // re-render or a later tick can never re-report it.
+        stopPoll();
         pollRef.current = setInterval(() => {
           let st = 'idle';
           try { st = bridge.getApkUpdateState(); } catch (e) {}
           if (st === 'idle') {
-            clearInterval(pollRef.current); pollRef.current = null;
+            stopPoll();
+            busyRef.current = false;
             setUpdateError('The download could not start. Please try again.');
             setIsUpdating(false);
             reportFailure({ cls: 'update_download_failed', kind: 'could_not_start', code: 'idle', platform: 'android', src: 'update_modal' });
@@ -84,13 +116,15 @@ export default function AppUpdateModal({
             const pct = parseInt(st.split(':')[1], 10) || 0;
             if (pct !== lastPct) { lastPct = pct; setUpdateMessage(`Downloading update… ${pct}%`); }
           } else if (st === 'permission') {
-            clearInterval(pollRef.current); pollRef.current = null;
+            stopPoll();
+            busyRef.current = false;
             setIsUpdating(false);
             setDownloadSuccess(true);
             setUpdateMessage('One-time setup: allow MovieFlix to install apps in the screen that just opened, then tap Update again to install instantly.');
             reportFailure({ cls: 'update_install_failed', kind: 'permission_required', code: 'permission', platform: 'android', src: 'update_modal' });
           } else if (st === 'ready' || st === 'installing') {
-            clearInterval(pollRef.current); pollRef.current = null;
+            stopPoll();
+            busyRef.current = false;
             setIsUpdating(false);
             setDownloadSuccess(true);
             // Remember which version we handed to the installer. If the
@@ -102,18 +136,11 @@ export default function AppUpdateModal({
             // cancel rate (install_started vs install_outcome) is computable,
             // and mirror the attempt for next-boot recovery. The native side
             // reports the actual result (success / user cancel / failure).
-            if (nativeContext) {
-              reportInstallStarted({
-                channel: 'native',
-                fromVersionCode: bridgeVersionCode(),
-                toVersionCode: updateInfo.versionCode,
-                packageName: updateInfo.packageName,
-                canInstallApks: true
-              });
-            }
+            if (nativeContext) reportHandoff('native', true);
             setUpdateMessage('Update downloaded. Confirm the installation in the Android installer that just opened.');
           } else if (st.startsWith('error:')) {
-            clearInterval(pollRef.current); pollRef.current = null;
+            stopPoll();
+            busyRef.current = false;
             const reason = st.slice('error:'.length) || 'Download failed. Please try again.';
             reportFailure({ cls: 'update_download_failed', kind: 'native_error', code: 'native', detail: reason, src: 'update_modal' });
             setUpdateError(reason);
@@ -124,15 +151,7 @@ export default function AppUpdateModal({
             // older build), offer the browser route so the user is never stuck.
             try {
               Browser.open({ url: url.toString() }).then(() => {
-                if (nativeContext) {
-                  reportInstallStarted({
-                    channel: 'browser_fallback',
-                    fromVersionCode: bridgeVersionCode(),
-                    toVersionCode: updateInfo.versionCode,
-                    packageName: updateInfo.packageName,
-                    canInstallApks: false
-                  });
-                }
+                if (nativeContext) reportHandoff('browser_fallback', false);
               }).catch(() => {});
             } catch (e) { /* browser unavailable; the error message stands */ }
           }
@@ -145,25 +164,19 @@ export default function AppUpdateModal({
         window.location.href = url.toString();
       }
       setIsUpdating(false);
+      busyRef.current = false;
       setDownloadSuccess(true);
       // Browser install path (this build cannot use the native installer):
       // report the handoff and keep the attempt so the next launch can confirm
       // success from the version change (F-48 auto-relaunch).
-      if (nativeContext) {
-        reportInstallStarted({
-          channel: 'browser',
-          fromVersionCode: bridgeVersionCode(),
-          toVersionCode: updateInfo.versionCode,
-          packageName: updateInfo.packageName,
-          canInstallApks: false
-        });
-      }
+      if (nativeContext) reportHandoff('browser', false);
       setUpdateMessage('The official APK was opened in your browser. Finish the download and confirm installation there.');
     } catch (err) {
       console.error('Update error:', err);
       reportFailure({ cls: 'update_download_failed', kind: 'exception', code: 'client', detail: err && err.message, src: 'update_modal' });
       setUpdateError(err.message || 'Could not open the official update download.');
       setIsUpdating(false);
+      busyRef.current = false;
     }
   };
 

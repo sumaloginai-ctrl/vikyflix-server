@@ -24,6 +24,7 @@ const DEDUPE_MS = 60000;
 let started = false;
 let sessionId = 'anon';
 let timer = null;
+let flushing = false; // one in-flight batch at a time (see flushTelemetry)
 const seen = new Map(); // signature -> last report ms (in-memory dedupe)
 // ERR-5 retry storm: stale/dead MovieBox ids used to emit one player_error
 // per video reload, forever. Cap the whole player_error class at ONE event
@@ -218,6 +219,14 @@ export function reportAppError(kind, detail, src) {
 // ---------------------------------------------------------------------------
 const INSTALL_PENDING_KEY = 'vf_ota_pending_install_v1';
 const INSTALL_ACK_KEY = 'vf_ota_outcome_ack_v1';
+// Persistent de-dupe markers for the install lifecycle (2026-12-15 spam fix):
+//  - install_started: at most one event per (installId, fromVersion,
+//    toVersion, channel), across retries, re-renders and boots;
+//  - install_outcome.success inferred from a version change on next launch:
+//    at most one per target version, ever.
+const INSTALL_STARTED_KEYS = 'vf_ota_started_dedupe_v1';
+const INSTALL_SUCCESS_ACK_KEY = 'vf_ota_success_ack_v1';
+const INSTALL_ACK_MAX = 12;
 const INSTALL_UNKNOWN_AFTER_MS = 10 * 60 * 1000;
 
 function toVersionNumber(value) {
@@ -252,17 +261,93 @@ function writeLocalJson(key, value) {
   } catch (e) { /* quota/private mode: drop the recovery copy */ }
 }
 
-function readInstallAck() {
+// Outcome ids already reported (native result records and inferred boot
+// successes). A bounded list so acknowledging one result can never un-ack a
+// different persisted outcome; the old single-string format is still read.
+function readInstallAcks() {
   try {
-    return localStorage.getItem(INSTALL_ACK_KEY) || '';
+    const raw = localStorage.getItem(INSTALL_ACK_KEY) || '';
+    if (!raw) return [];
+    if (raw.charAt(0) === '[') {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string' && x) : [];
+    }
+    return [raw];
   } catch (e) {
-    return '';
+    return [];
   }
+}
+
+function hasInstallAck(oid) {
+  return Boolean(oid) && readInstallAcks().includes(String(oid));
 }
 
 function writeInstallAck(oid) {
   try {
-    if (oid) localStorage.setItem(INSTALL_ACK_KEY, String(oid));
+    if (!oid) return;
+    const id = String(oid);
+    const list = readInstallAcks().filter(x => x !== id);
+    list.push(id);
+    while (list.length > INSTALL_ACK_MAX) list.shift();
+    localStorage.setItem(INSTALL_ACK_KEY, JSON.stringify(list));
+  } catch (e) { /* ignore */ }
+}
+
+// install_started de-dupe: persisted tuple keys + in-memory mirror for private
+// mode / quota failures where localStorage cannot keep the marker.
+const startedKeysThisSession = new Set();
+
+function startedDedupeKey(installId, fromVersion, toVersion, channel) {
+  return [installId || 'anon', fromVersion, toVersion, channel].join('|');
+}
+
+function readStartedKeys() {
+  try {
+    const raw = localStorage.getItem(INSTALL_STARTED_KEYS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string') : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function rememberStartedKey(key) {
+  try {
+    const keys = readStartedKeys().filter(x => x !== key);
+    keys.push(key);
+    while (keys.length > INSTALL_ACK_MAX) keys.shift();
+    localStorage.setItem(INSTALL_STARTED_KEYS, JSON.stringify(keys));
+  } catch (e) { /* ignore */ }
+}
+
+// "Version change on next launch" success is acknowledged per target version:
+// it is not proof of a fresh install, so it must never be re-reported by a
+// later boot or by a re-armed pending attempt.
+function readSuccessAcks() {
+  try {
+    const raw = localStorage.getItem(INSTALL_SUCCESS_ACK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(v => toVersionNumber(v)).filter(n => n > 0) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function hasSuccessAck(targetVersion) {
+  const target = toVersionNumber(targetVersion);
+  return target > 0 && readSuccessAcks().includes(target);
+}
+
+function writeSuccessAck(targetVersion) {
+  try {
+    const target = toVersionNumber(targetVersion);
+    if (!target) return;
+    const list = readSuccessAcks().filter(n => n !== target);
+    list.push(target);
+    while (list.length > INSTALL_ACK_MAX) list.shift();
+    localStorage.setItem(INSTALL_SUCCESS_ACK_KEY, JSON.stringify(list));
   } catch (e) { /* ignore */ }
 }
 
@@ -270,6 +355,20 @@ function clearInstallPending() {
   try {
     localStorage.removeItem(INSTALL_PENDING_KEY);
   } catch (e) { /* ignore */ }
+}
+
+/**
+ * Clear the mirrored attempt only if it belongs to this result (it started
+ * before the outcome). A newer browser-path attempt keeps its marker so its own
+ * next-boot success/unknown inference is not swallowed.
+ */
+function clearPendingForOutcome(detail) {
+  const marker = readLocalJson(INSTALL_PENDING_KEY);
+  const outcomeAt = toVersionNumber(detail && detail.timestamp);
+  if (!marker || !outcomeAt || !toVersionNumber(marker.startedAt)
+      || toVersionNumber(marker.startedAt) <= outcomeAt) {
+    clearInstallPending();
+  }
 }
 
 /** Strip control chars and filesystem/URL paths from a native message. */
@@ -328,7 +427,14 @@ function reportInstallOutcome(detail, source) {
 /**
  * Report that the installer was launched (native PackageInstaller handoff or
  * the browser fallback) and remember the attempt for next-boot recovery.
- * Called from AppUpdateModal at the exact handoff branches.
+ * Called from AppUpdateModal at the exact handoff branches, from the user's
+ * Update tap only.
+ *
+ * At most ONE install_started per (installId, fromVersion, toVersion, channel):
+ * the tuple is persisted when the event is first queued, so a modal re-render,
+ * a retry tap on the same build, a poll tick or a later boot cannot emit a
+ * duplicate. The pending attempt marker is still refreshed so a genuine retry
+ * can be confirmed on the next launch.
  */
 export function reportInstallStarted(info) {
   try {
@@ -345,6 +451,10 @@ export function reportInstallStarted(info) {
       toVersionCode: toVersion,
       packageName
     });
+    const dedupeKey = startedDedupeKey(getInstallId(), fromVersion, toVersion, channel);
+    if (startedKeysThisSession.has(dedupeKey) || readStartedKeys().includes(dedupeKey)) return;
+    startedKeysThisSession.add(dedupeKey);
+    rememberStartedKey(dedupeKey);
     reportFailure({
       cls: 'install_started',
       kind: channel,
@@ -364,21 +474,19 @@ function handleInstallOutcome(detail, source) {
   try {
     if (!detail || !detail.status) return;
     const oid = detail.oid ? String(detail.oid) : '';
-    if (oid && oid === readInstallAck()) {
-      clearInstallPending();
+    if (oid && hasInstallAck(oid)) {
+      clearPendingForOutcome(detail);
       return;
     }
     reportInstallOutcome(detail, source || 'native_bridge');
     if (oid) writeInstallAck(oid);
+    // A confirmed success for a target version also closes the version-change
+    // inference for that target: a later boot must not report success again.
+    if (String(detail.status).toLowerCase() === 'success') writeSuccessAck(detail.versionCode);
     // Clear the mirrored attempt only if it belongs to this result (it started
     // before the outcome). A newer browser-path attempt keeps its marker so its
     // own next-boot success/unknown inference is not swallowed.
-    const marker = readLocalJson(INSTALL_PENDING_KEY);
-    const outcomeAt = toVersionNumber(detail.timestamp);
-    if (!marker || !outcomeAt || !toVersionNumber(marker.startedAt)
-        || toVersionNumber(marker.startedAt) <= outcomeAt) {
-      clearInstallPending();
-    }
+    clearPendingForOutcome(detail);
   } catch (e) { /* ignore */ }
 }
 
@@ -397,7 +505,7 @@ function flushInstallState() {
       }
     }
     if (nativeOutcome && nativeOutcome.status
-        && String(nativeOutcome.oid || '') !== readInstallAck()) {
+        && !hasInstallAck(nativeOutcome.oid)) {
       handleInstallOutcome(nativeOutcome, 'native_boot');
       return;
     }
@@ -408,7 +516,10 @@ function flushInstallState() {
     if (!current) return; // no version source here: keep the marker for the app
     if (target && current >= target) {
       const oid = 'boot-success-' + String(pending.oid || pending.startedAt);
-      if (oid !== readInstallAck()) {
+      // One success per target version, ever (persisted acknowledgement): a
+      // version change is not proof of a fresh install, so a later boot or a
+      // re-armed pending attempt must not emit another install_outcome.success.
+      if (!hasSuccessAck(target) && !hasInstallAck(oid)) {
         reportInstallOutcome({
           status: 'success',
           statusCode: 0,
@@ -417,6 +528,7 @@ function flushInstallState() {
           channel: pending.channel || 'web_boot',
           message: 'Update installed (confirmed by version change on next launch)'
         }, 'web_boot');
+        writeSuccessAck(target);
         writeInstallAck(oid);
       }
       clearInstallPending();
@@ -425,7 +537,7 @@ function flushInstallState() {
     const age = Date.now() - toVersionNumber(pending.startedAt);
     if (age > INSTALL_UNKNOWN_AFTER_MS) {
       const oid = 'boot-unknown-' + String(pending.oid || pending.startedAt);
-      if (oid !== readInstallAck()) {
+      if (!hasInstallAck(oid)) {
         reportInstallOutcome({
           status: 'unknown',
           statusCode: -2,
@@ -460,15 +572,27 @@ function initInstallOutcomeCapture() {
   }
 }
 
-function removeBatch(batch) {
-  const ids = new Set(batch.map(e => e._qid));
-  const queue = readQueue().filter(e => !ids.has(e._qid));
-  writeQueue(queue);
+/**
+ * Drop exactly the queue entries that were sent, by their `_qid`. `sentEntries`
+ * must be the queued originals (with `_qid`), NOT the stripped wire copies:
+ * passing the stripped copies made `ids = Set{undefined}`, so no entry ever
+ * matched, the queue never drained and its head was re-sent on every flush
+ * (the 2026-12-15 install-telemetry spam loop). Entries enqueued while the
+ * request was in flight have no/other `_qid` and are kept.
+ */
+function removeBatch(sentEntries) {
+  try {
+    const ids = new Set((sentEntries || []).map(e => e._qid).filter(Boolean));
+    if (!ids.size) return;
+    const queue = readQueue().filter(e => !ids.has(e._qid));
+    writeQueue(queue);
+  } catch (e) { /* ignore */ }
 }
 
-function sendBatch(batch) {
-  const payload = JSON.stringify({ events: batch });
+function sendBatch(events, sentEntries) {
+  const payload = JSON.stringify({ events });
   const url = `${API_BASE}/api/telemetry/events`;
+  const done = () => { flushing = false; };
   try {
     fetch(url, {
       method: 'POST',
@@ -478,29 +602,34 @@ function sendBatch(batch) {
       cache: 'no-store'
     })
       .then(res => {
-        if (res.ok || res.status === 204) removeBatch(batch);
+        if (res.ok || res.status === 204) removeBatch(sentEntries);
+        done();
       })
-      .catch(() => { /* keep queued; retried on the next flush */ });
+      .catch(() => { done(); /* keep queued; retried on the next flush */ });
   } catch (e) {
-    /* fetch unavailable: keep queued */
+    done(); /* fetch unavailable: keep queued */
   }
 }
 
 export function flushTelemetry() {
   try {
+    // Never overlap sends: a second flush while the first 204 is still in
+    // flight would re-assign `_qid`s and send the same events twice.
+    if (flushing) return;
     const queue = readQueue();
     if (!queue.length) return;
     const batch = queue.slice(0, BATCH).map(e => Object.assign({ _qid: nowStamp() }, e));
     // Persist the assigned ids so a successful send can remove exactly these.
     const rest = queue.slice(BATCH);
     writeQueue(batch.concat(rest));
+    flushing = true;
     sendBatch(batch.map(e => {
       const copy = Object.assign({}, e);
       delete copy._qid;
       return copy;
-    }));
+    }), batch);
   } catch (e) {
-    /* ignore */
+    flushing = false;
   }
 }
 

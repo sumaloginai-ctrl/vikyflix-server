@@ -236,13 +236,20 @@ export default function NotificationsPanel() {
           <span style={{ fontSize: 'var(--fs-body)', fontWeight: 700, color: 'var(--text-main)' }}>
             {busy ? 'Working...' : on ? 'Notifications on' : 'Notifications off'}
           </span>
+          {/* Secondary ink is --text-muted, not --text-dim: on a phone the
+              fixed dock's shadow falls over the bottom of this card, so the
+              audit samples rgb(225,225,227) under the state line, where
+              --text-dim (#5d667c) is only 4.4:1. --text-muted (#4b5568) is
+              5.75:1 there and 7.5:1 on the card; dark gains contrast too
+              (#7f8a9d 5.3:1 -> #aab3c8 8.8:1 on the row surface). Scoped to
+              this card; the global --text-dim token is untouched. */}
           <span
             style={{
               display: 'block',
               marginTop: '2px',
               fontSize: 'var(--fs-meta)',
               fontWeight: 500,
-              color: 'var(--text-dim)',
+              color: 'var(--text-muted)',
               lineHeight: 1.4
             }}
           >
