@@ -42,6 +42,17 @@ const CLASSES = new Set([
   'app_restart'
 ]);
 
+// Informational lifecycle classes: still appended to the JSONL (the monitor
+// reads them for the update cancel-rate / outcome picture), but they are NOT
+// failures and must NEVER open a signature/inbox incident of their own. The
+// 2026-12-15 failure watch found a single install producing 223
+// install_started + 221 install_outcome events, which crossed the 3-in-15min
+// threshold and created two `new` inbox entries (fx_51d598fc9457f4f7 and
+// fx_2afa305d2891936a) - exactly the alert noise these classes were never
+// meant to create. Genuine failure classes (update_install_failed,
+// update_download_failed, ...) keep the normal P0 / threshold rules untouched.
+const INFORMATIONAL_CLASSES = new Set(['install_started', 'install_outcome']);
+
 // Only these fields may leave a device. Everything else is dropped.
 const FIELDS = [
   'cls', 'kind', 'code', 'route', 'msg', 'platform', 'appVersion',
@@ -185,9 +196,14 @@ function writeJsonSafe(file, value) {
  * Real-time incident creation: the moment a signature crosses its threshold
  * (any P0 class, or 3 occurrences in 15 minutes), write the inbox record the
  * failure-monitor role reads. No scheduler needed for detection.
+ *
+ * Informational classes (install_started / install_outcome) are stored in the
+ * JSONL but never tracked: they cannot open or merge an inbox record, however
+ * many arrive and whatever their signature.
  */
 function trackIncident(event) {
   try {
+    if (INFORMATIONAL_CLASSES.has(event.cls)) return;
     const sig = event.sig;
     const now = Date.parse(event.ts) || Date.now();
     let stat = sigStats.get(sig);
@@ -329,5 +345,6 @@ module.exports = {
   sanitizeEvent,
   signature,
   normalizeMessage,
-  CLASSES
+  CLASSES,
+  INFORMATIONAL_CLASSES
 };

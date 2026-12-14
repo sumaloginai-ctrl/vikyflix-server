@@ -307,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 112,
-    versionName: '2.12.1',
+    versionCode: 113,
+    versionName: '2.12.2',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.12.1 — Subtitles now stay on screen for the whole scene, lifted above the seek bar instead of being clipped at the bottom of the frame. No more captions that only appear when the controls are showing.'
-      : 'Subtitles now stay on screen for the whole scene and sit above the seek bar, so dialogue is never clipped or covered by the controls.'
+      ? 'MovieFlix TV 2.12.2 — Reliability release: player restored and verified, telemetry fixed (no more duplicate events), readable notification card in light theme, cast button now always visible with a clear hint when no device is nearby, and new guards that catch a missing website build before it goes live.'
+      : 'MovieFlix 2.12.2 — Reliability release: player restored and verified, telemetry fixed (no more duplicate events), readable notification card in light theme, cast button now always visible with a clear hint when no device is nearby, and new guards that catch a missing website build before it goes live.'
   });
 });
 

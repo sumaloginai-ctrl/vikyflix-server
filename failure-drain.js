@@ -23,11 +23,77 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
 
 const LOG_DIR = process.env.TELEMETRY_DIR || path.join(__dirname, 'logs');
 const INBOX_DIR = path.join(LOG_DIR, 'inbox');
 const STATE_FILE = path.join(LOG_DIR, 'drain-state.json');
 const STATUS_FILE = path.join(LOG_DIR, 'monitor-status.json');
+const SERVER_PORT = Number(process.env.PORT || 5000);
+const WEB_DIST = path.join(__dirname, '../web/dist');
+
+// Health of the SERVED WEB APP, not just the API (ERR-33, 2026-12-15): the
+// site was down for ~2.5 days (homepage 404) while /api/health kept saying
+// 200, so every watch cycle reported "clean". An interrupted `vite build`
+// empties dist/ before writing, and if it is killed mid-build the SPA entry
+// disappears. The drain now records site health in monitor-status.json and
+// opens a P0 incident when the homepage or the built entry is missing.
+function probeSite() {
+  return new Promise((resolve) => {
+    let entryExists = false;
+    try { entryExists = fs.statSync(path.join(WEB_DIST, 'index.html')).size > 1000; } catch (e) {}
+    const req = http.get({ host: '127.0.0.1', port: SERVER_PORT, path: '/', timeout: 8000 }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { if (body.length < 4000) body += chunk; });
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        bytes: body.length,
+        hasAppRoot: /id=["']root["']/.test(body),
+        distEntryExists: entryExists,
+        distBuiltAt: entryExists ? (() => { try { return fs.statSync(path.join(WEB_DIST, 'index.html')).mtime.toISOString(); } catch (e) { return null; } })() : null
+      }));
+    });
+    req.on('timeout', () => { req.destroy(new Error('timeout')); });
+    req.on('error', (err) => resolve({ status: 0, error: String(err && err.message || err), distEntryExists: entryExists, hasAppRoot: false }));
+  });
+}
+
+function recordSiteIncident(site) {
+  const healthy = site.status === 200 && site.hasAppRoot && site.distEntryExists;
+  if (healthy) return false;
+  const sig = 'fx_site_' + crypto.createHash('sha1').update('site_down|' + (site.status || 'nohtml')).digest('hex').slice(0, 12);
+  const file = path.join(INBOX_DIR, `FAIL-${sig}.json`);
+  const now = new Date().toISOString();
+  let existing = readJson(file, null);
+  const rootCause = !site.distEntryExists
+    ? 'web/dist/index.html is missing — an interrupted build emptied dist and never wrote it back'
+    : site.status !== 200
+      ? `homepage answered HTTP ${site.status}`
+      : 'homepage 200 but the app root is absent from the HTML';
+  const incident = {
+    sig,
+    cls: 'site_down',
+    kind: 'homepage',
+    sev: 'P0',
+    count: (existing && existing.count ? existing.count : 0) + 1,
+    windowCount: 1,
+    installs: 0,
+    status: 'new',
+    firstSeen: existing && existing.firstSeen ? existing.firstSeen : now,
+    lastSeen: now,
+    versions: {},
+    platforms: { web: 1 },
+    rootCause,
+    fix: 'Rebuild the site: cd web; npm run build (then verify dist/index.html exists and the homepage is 200).',
+    prevention: 'Never leave a build interrupted; the release routine asserts dist/index.html after EVERY build (web/scripts/assert-dist.mjs).',
+    samples: [{ ts: now, status: site.status, hasAppRoot: site.hasAppRoot, distEntryExists: site.distEntryExists, distBuiltAt: site.distBuiltAt }]
+  };
+  writeJson(file, incident);
+  console.error(`SITE_DOWN: ${rootCause}`);
+  return true;
+}
+
 
 const WINDOW_MS = 15 * 60 * 1000;
 const THRESHOLD = 3;
@@ -78,9 +144,19 @@ function windowAnchor(sigState) {
   return times.length ? Math.max.apply(null, times) : Date.now();
 }
 
+// Informational classes: they are stored in telemetry but must NEVER open an
+// incident. install_started/install_outcome describe normal update lifecycles
+// (2026-12-15: a queue bug re-sent them and the drain opened 2 false inbox
+// entries). Failure classes around updates (update_install_failed, …) stay
+// tracked exactly as before.
+const INFORMATIONAL_CLASSES = new Set(['install_started', 'install_outcome']);
+
 function verdictFor(sigState) {
   const anchor = windowAnchor(sigState);
   const recent = (sigState.times || []).filter(t => anchor - t <= WINDOW_MS);
+  if (INFORMATIONAL_CLASSES.has(String(sigState.cls || ''))) {
+    return { open: false, sev: 'P3', reason: 'informational-class' };
+  }
   const isP0 = P0_PREFIX.includes(`${sigState.cls}|${sigState.kind}`);
   if (isP0) return { open: true, sev: 'P0', reason: 'p0-class' };
   if (recent.length >= THRESHOLD) return { open: true, sev: 'P2', reason: `${recent.length}-in-15min` };
@@ -180,7 +256,7 @@ function ingestLine(line, state, counters) {
   }
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const state = loadState();
 
@@ -253,6 +329,7 @@ function main() {
   const status = {
     lastRunAt: new Date().toISOString(),
     logDir: LOG_DIR,
+    site: await probeSite(),
     filesScanned: counters.filesScanned,
     linesRead: counters.linesRead,
     eventsRead: counters.eventsRead,
@@ -262,10 +339,15 @@ function main() {
     signatureCount: Object.keys(state.sigs || {}).length,
     cursor: state.cursor
   };
+  status.siteOk = status.site.status === 200 && status.site.hasAppRoot && status.site.distEntryExists;
+  if (!status.siteOk) {
+    recordSiteIncident(status.site);
+    status.p0++;
+  }
   writeJson(STATE_FILE, state);
   writeJson(STATUS_FILE, status);
 
-  console.log(`DRAIN_EVENTS=${counters.eventsRead} NEW_FAIL=${counters.inboxNew} MERGED=${counters.inboxMerged} P0=${counters.p0}`);
+  console.log(`DRAIN_EVENTS=${counters.eventsRead} NEW_FAIL=${counters.inboxNew} MERGED=${counters.inboxMerged} P0=${counters.p0} SITE=${status.siteOk ? 'ok' : 'DOWN(' + status.site.status + (status.site.distEntryExists ? '' : ',no-index') + ')'}`);
   return 0;
 }
 
@@ -280,9 +362,9 @@ function readInbox() {
   }
 }
 
-try {
-  process.exitCode = main();
-} catch (e) {
-  console.error('DRAIN_FAILED:', e && e.message);
-  process.exitCode = 1;
-}
+main()
+  .then((code) => { process.exitCode = code; })
+  .catch((e) => {
+    console.error('DRAIN_FAILED:', e && e.message);
+    process.exitCode = 1;
+  });
