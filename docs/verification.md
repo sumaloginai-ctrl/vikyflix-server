@@ -310,6 +310,7 @@ Timing rows (5, 12) are only valid on an idle PC — see ERR-21/ERR-22.
 | 25 | `curl.exe -s -o NUL -w "%{http_code} %{content_type}" http://localhost:5000/manifest.webmanifest http://localhost:5000/sw.js` and one browser load | 200 `application/manifest+json` + 200 `application/javascript`; browser: `navigator.serviceWorker.controller` non-null after reload, `Page.getInstallabilityErrors` = [] ; inside the APK the SW is NOT registered (Capacitor guard) |
 | 26 | `curl.exe -s http://localhost:5000/api/push/public-key` + `/api/push/status` + `/?open=<id>` in a browser | 65-byte VAPID public key; status shows quietHours + cap + counts (no secrets); deep link opens the title and clears the query |
 | 27 | Downloads: My List header button opens the library; download a short title, pause/resume, play offline, delete | exact byte count on disk, resume from checkpoint, offline playback decodes, delete purges payload + metadata, 44px targets, both themes |
+| 28 | `cd web; npm run build` then `node server/failure-drain.js` | build prints `DIST ASSERT OK: index.html ... linked assets present`; drain prints `SITE=ok`; `curl http://localhost:5000/` = 200 with the app root (ERR-33: a missing dist looked like a healthy API) |
 
 Rows 3–4 also cover the light theme's dark islands, the dock, 44 px targets
 and the Top-10 numerals; `AUDIT_DEBUG=1` saves a zoomed

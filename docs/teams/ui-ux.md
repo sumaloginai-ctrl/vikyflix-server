@@ -137,6 +137,21 @@ Historical reference for the pending rows: the last full six-audit run
 (desktop 0/760+0/750, phone 0/381+0/387, TV 0/1093+0/1079) — that is the
 pre-2.11.0 clean state these configs are expected to reproduce.
 
+### UI WATCH run 2026-12-12 09:45 IST (build 2.12.0 / 111) - baseline update
+
+All six audit configs: 0 spills, 0 truncated headings, 0 small targets, 0 broken images, 0 images without alt, 0 unnamed buttons, 0 console errors, 0 failed requests.
+- desktop dark 0/791 below AA - desktop light 0/781 - mobile dark 0/386 - **mobile light 1/386 (FINDING: NotificationsPanel description 4.4:1 light theme, dispatched)** - tv dark 0/1102 - tv light 0/1098
+- fps probe: **PASS** - rAF median 59.9fps, p95 16.7ms, missed 0/901, video dropped 0%
+- perf mobile dark (new baseline): FCP 224ms, hero 626ms, first shelf 626ms, full catalog 8715ms, LCP 8768ms (hero poster late-ready), CLS 0.013, TBT 2401ms after first shelf (one 2041ms long task during catalog decode), heap ~190MB
+- perf desktop dark (new baseline): FCP 208ms, hero 414ms, first shelf 414ms, full catalog 4342ms, LCP 10672ms, CLS 0.492, TBT 2765ms after first shelf, heap ~190MB
+- open question for next cycle: LCP is dominated by the hero poster reaching is-ready late, and the ~2s long task during compact-catalog decode; track day-over-day before calling it a regression (no perf baseline existed before today).
+
+### UI WATCH run 2026-12-15 01:00 IST (build 2.12.2 / 113)
+
+- mobile light 0/380 below AA (CH-28 fixed the 1 failure from 2026-12-12), mobile dark 0/381, desktop light 0/772; 0 spills/0 targets/0 broken/0 console/0 failed on all three
+- flows mobile 28/28 - player-visual 28/28 - compat PASS
+- NOTE: the 2026-12-14 cycles found the site itself 404 (ERR-33) and a P0 render crash from an interrupted edit (ERR-34); both fixed, and the watch now probes the served homepage (drain SITE= line).
+
 ## 4. Open UI debt (evidence-based)
 
 Ranked by user impact inside each item's priority. Every item names its file
