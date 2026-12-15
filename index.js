@@ -307,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 115,
-    versionName: '2.12.4',
+    versionCode: 116,
+    versionName: '2.12.5',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.12.4 — Download button on the title page: tap Download next to Play to save the movie for offline viewing, with the audio edition and quality chosen up front. Player menu stays solid, cast button visible.'
-      : 'MovieFlix 2.12.4 — Download button on the title page: tap Download next to Play to save the movie for offline viewing, with the audio edition and quality chosen up front. Player menu stays solid, cast button visible.'
+      ? 'MovieFlix TV 2.12.5 — Smoother Android app: the app shell now skips the heavy glass/blur effects that made the WebView stutter while scrolling and opening sheets. Website keeps its glass look. Also includes: title-page Download button, solid player menus, visible cast button.'
+      : 'MovieFlix 2.12.5 — Smoother Android app: the app shell now skips the heavy glass/blur effects that made the WebView stutter while scrolling and opening sheets. Website keeps its glass look. Also includes: title-page Download button, solid player menus, visible cast button.'
   });
 });
 
