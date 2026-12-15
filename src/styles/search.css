@@ -317,3 +317,73 @@
   place-items: center;
   color: var(--text-dim);
 }
+
+/* ---- TV on-screen keyboard (ERR-36 follow-up) -----------------------------
+   Shown only under html.tv-mode; D-pad focus ring comes from the global
+   .tv-mode :focus rule. Key rows mirror a remote keyboard: letters, digits,
+   then Space / Del / Clear. */
+.sr-tv-kbd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.sr-tv-kbd-hint {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+  padding-bottom: 2px;
+}
+
+.sr-tv-kbd-row {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+
+.sr-tv-key {
+  min-width: 56px;
+  min-height: 48px;
+  flex: 1 1 0;
+  max-width: 90px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) linear, border-color var(--dur-fast) linear;
+}
+
+.sr-tv-key.is-wide {
+  max-width: none;
+  flex: 2 1 0;
+  font-size: var(--fs-meta);
+  letter-spacing: 0.04em;
+}
+
+.sr-tv-key:hover,
+.sr-tv-key:focus-visible {
+  border-color: var(--primary);
+  background: var(--bg-elevated);
+}
+
+.sr-tv-key.is-active {
+  border-color: var(--primary);
+  background: var(--primary-glow);
+  color: var(--primary);
+}
+
+.sr-tv-kbd.is-results {
+  opacity: 0.55;
+}
+

@@ -7,6 +7,17 @@ import '../styles/search.css';
 
 const QUICK_PICKS = ['Action', 'Sci-Fi', 'Thriller', 'Horror', 'Comedy', 'Tamil', 'Telugu', 'English'];
 
+// TV on-screen keyboard rows (a remote has no text input). Letters type
+// lowercase — the search index is lowercased, so "action" matches "Action".
+const TV_KBD_ROWS = [
+  ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'],
+  ['J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R'],
+  ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '0'],
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+  ['SPACE', 'DEL', 'CLEAR']
+];
+const tvKbdLabel = (k) => (k === 'SPACE' ? 'Space' : k === 'DEL' ? 'Del' : k === 'CLEAR' ? 'Clear' : k);
+
 export default function SearchModal({
   isOpen,
   onClose,
@@ -23,6 +34,11 @@ export default function SearchModal({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  // TV mode + on-screen keyboard state (ERR-36 follow-up).
+  const [tvMode, setTvMode] = useState(() => typeof document !== 'undefined' && document.documentElement.classList.contains('tv-mode'));
+  const [tvPane, setTvPane] = useState('kbd'); // 'kbd' | 'results'
+  const [tvFocus, setTvFocus] = useState({ row: 0, col: 0 });
+  const kbdRef = useRef(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 160);
@@ -31,13 +47,48 @@ export default function SearchModal({
 
   useEffect(() => {
     if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 40);
+      // tv-mode is added by tv.js's mount effect AFTER this component mounts
+      // (SearchModal is always mounted, hidden when closed), so re-read it on
+      // every open — the useState initializer alone is stale.
+      const tvNow = document.documentElement.classList.contains('tv-mode');
+      if (tvNow) setTvMode(true);
+      // On TV the on-screen keyboard owns focus; on desktop/phone the input does.
+      if (!tvNow) {
+        setTimeout(() => inputRef.current?.focus(), 40);
+      }
     } else {
       setQuery('');
       setDebouncedQuery('');
       setActiveIndex(0);
+      setTvPane('kbd');
+      setTvFocus({ row: 0, col: 0 });
     }
   }, [isOpen]);
+
+  // TV mode can switch on after mount (first arrow press in an undetected TV
+  // browser dispatches movieflix:tvmode).
+  useEffect(() => {
+    const onTv = () => setTvMode(true);
+    window.addEventListener('movieflix:tvmode', onTv);
+    return () => window.removeEventListener('movieflix:tvmode', onTv);
+  }, []);
+
+  // Keep DOM focus on the highlighted keypad key so the TV focus ring shows.
+  useEffect(() => {
+    if (!isOpen || !tvMode || tvPane !== 'kbd') return;
+    const root = kbdRef.current;
+    if (!root) return;
+    const el = root.querySelector(`[data-tvkey="${tvFocus.row}-${tvFocus.col}"]`);
+    if (el) el.focus({ preventScroll: true });
+  }, [isOpen, tvMode, tvPane, tvFocus]);
+
+  const pressTvKey = useCallback((label) => {
+    if (label === 'SPACE') { setQuery((q) => q + ' '); return; }
+    if (label === 'DEL') { setQuery((q) => q.slice(0, -1)); setActiveIndex(0); return; }
+    if (label === 'CLEAR') { setQuery(''); setActiveIndex(0); return; }
+    setQuery((q) => q + label.toLowerCase());
+    setActiveIndex(0);
+  }, []);
 
   // While the palette is open, the page behind leaves the paint tree and
   // the tab order (premium.css: html.vf-search-open .cine-main-viewport).
@@ -169,6 +220,36 @@ export default function SearchModal({
         onClose();
         return;
       }
+      // ---- TV remote: on-screen keyboard + results navigation --------------
+      if (tvMode && tvPane === 'kbd') {
+        const rows = TV_KBD_ROWS;
+        const cur = rows[tvFocus.row] || rows[0];
+        if (e.key === 'ArrowRight') { e.preventDefault(); setTvFocus((f) => ({ row: f.row, col: Math.min(cur.length - 1, f.col + 1) })); return; }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); setTvFocus((f) => ({ row: f.row, col: Math.max(0, f.col - 1) })); return; }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (tvFocus.row >= rows.length - 1) { setTvPane('results'); return; }
+          const nextRow = rows[tvFocus.row + 1];
+          setTvFocus((f) => ({ row: f.row + 1, col: Math.min(nextRow.length - 1, f.col) }));
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (tvFocus.row <= 0) { setTvPane('results'); return; }
+          const prevRow = rows[tvFocus.row - 1];
+          setTvFocus((f) => ({ row: f.row - 1, col: Math.min(prevRow.length - 1, f.col) }));
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pressTvKey(cur[tvFocus.col] || 'A'); return; }
+        return;
+      }
+      if (tvMode && tvPane === 'results') {
+        if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex(i => Math.min(i + 1, Math.max(0, results.length - 1))); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIndex(i => Math.max(i - 1, 0)); return; }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); setTvPane('kbd'); return; }
+        if (e.key === 'Enter' && results.length) { e.preventDefault(); openItem(results[activeIndex]); return; }
+        return;
+      }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         setActiveIndex(i => Math.min(i + 1, results.length - 1));
@@ -182,7 +263,7 @@ export default function SearchModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, results, activeIndex, openItem, onClose]);
+  }, [isOpen, results, activeIndex, openItem, onClose, tvMode, tvPane, tvFocus, pressTvKey]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector('.sr-item.is-active');
@@ -319,6 +400,39 @@ export default function SearchModal({
             </ul>
           )}
         </div>
+
+        {/* TV on-screen keyboard (ERR-36 follow-up): a remote has no text input,
+            so the palette gets a D-pad keypad. Arrow keys move, OK types,
+            Up from the top row jumps to the results list. */}
+        {tvMode && (
+          <div
+            className={`sr-tv-kbd${tvPane === 'results' ? ' is-results' : ''}`}
+            ref={kbdRef}
+            role="group"
+            aria-label="On-screen keyboard"
+          >
+            <span className="sr-tv-kbd-hint">
+              {tvPane === 'results'
+                ? 'Results: Up/Down select · OK open · Left keyboard · Back close'
+                : 'Keyboard: arrows move · OK type · Up from top row = results · Back close'}
+            </span>
+            {TV_KBD_ROWS.map((row, r) => (
+              <div className="sr-tv-kbd-row" key={r}>
+                {row.map((k, c) => (
+                  <button
+                    key={k}
+                    type="button"
+                    data-tvkey={`${r}-${c}`}
+                    className={`sr-tv-key${k.length > 1 ? ' is-wide' : ''}${tvPane === 'kbd' && tvFocus.row === r && tvFocus.col === c ? ' is-active' : ''}`}
+                    onClick={() => pressTvKey(k)}
+                  >
+                    {tvKbdLabel(k)}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

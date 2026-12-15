@@ -13,6 +13,9 @@ const VideoPlayer = React.lazy(() => import('./VideoPlayer'));
 // bundle: nothing on boot pays for storage code, and the engine stays out of
 // the player chunk. Entry point: the My List header (44px Downloads button).
 const DownloadsView = React.lazy(() => import('./components/DownloadsView'));
+// Watch History screen (on-demand bundle): renders the same joined entries as
+// the Continue Watching rail. Entry point: the My List header History button.
+const HistoryView = React.lazy(() => import('./components/HistoryView'));
 import Navbar from './components/Navbar';
 import BottomNav from './components/BottomNav';
 import HeroBillboard from './components/HeroBillboard';
@@ -46,7 +49,8 @@ import {
   WifiOff,
   Clapperboard,
   MonitorSmartphone,
-  Download
+  Download,
+  History
 } from 'lucide-react';
 import { API_BASE, getApiBase, IS_NATIVE_APP } from './config';
 import { useTvNavigation, IS_TV } from './tv';
@@ -495,6 +499,9 @@ export default function App() {
   const [cwSyncTick, setCwSyncTick] = useState(0);
   // Offline Downloads screen (on-demand bundle; state/queue live in src/offline).
   const [isDownloadsOpen, setIsDownloadsOpen] = useState(false);
+  // Watch History screen (on-demand bundle): same entries as Continue Watching,
+  // with Resume / Remove / Clear history over the shared progress store.
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   // Title-page Download action (owner 2026-12-15): when set, the Downloads
   // view opens its confirmation sheet pre-filled with this title.
   const [downloadTarget, setDownloadTarget] = useState(null);
@@ -556,13 +563,14 @@ export default function App() {
     if (selectedMovieForDetails) { setSelectedMovieForDetails(null); return true; }
     if (selectedSeriesForDetails) { setSelectedSeriesForDetails(null); return true; }
     if (isSearchOpen) { setIsSearchOpen(false); return true; }
-    // A sheet inside the Downloads view (picker / offline player) closes first;
-    // only a bare Downloads screen closes itself here.
+    // A sheet inside the Downloads view (picker / offline player) or the
+    // History clear-confirm closes first; only a bare screen closes itself here.
     if (consumeBack()) return true;          // a drilled-in view (e.g. a See All grid)
+    if (isHistoryOpen) { setIsHistoryOpen(false); return true; }
     if (isDownloadsOpen) { setIsDownloadsOpen(false); setDownloadTarget(null); return true; }
     if (activeTab !== 'home') { setActiveTab('home'); return true; }
     return false;
-  }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, isDownloadsOpen, activeTab]);
+  }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, isHistoryOpen, isDownloadsOpen, activeTab]);
 
   useEffect(() => {
     let listenerPromise = null;
@@ -602,7 +610,7 @@ export default function App() {
   useEffect(() => onBackDepthChange(setDrillDepth), []);
   const navDepth =
     (activePlayingMovie ? 1 : 0) + (showUpdateModal ? 1 : 0) +
-    (isCwSyncOpen ? 1 : 0) + (isDownloadsOpen ? 1 : 0) +
+    (isCwSyncOpen ? 1 : 0) + (isDownloadsOpen ? 1 : 0) + (isHistoryOpen ? 1 : 0) +
     (selectedMovieForDetails ? 1 : 0) + (selectedSeriesForDetails ? 1 : 0) +
     (isSearchOpen ? 1 : 0) + drillDepth + (activeTab !== 'home' ? 1 : 0);
   const navDepthRef = useRef(navDepth);
@@ -1321,6 +1329,23 @@ function _isExcludedItemImpl(t) {
     } catch (err) {}
   };
 
+  // One resume path for the Continue Watching rail and the Watch History view:
+  // series reopen at the saved season/episode with the saved position; movies
+  // start full-screen (never corner-windowed).
+  const handleResumeWatch = useCallback((movie) => {
+    if (!movie) return;
+    if (movie.isSeries || movie.subjectType === 2) {
+      handlePlayEpisode({
+        seasonNumber: movie.seasonNumber || 1,
+        episodeNumber: movie.episodeNumber || 1,
+        watchProgress: movie.watchProgress
+      }, movie);
+    } else {
+      setPlayerMinimized(false);
+      setActivePlayingMovie(movie);
+    }
+  }, [handlePlayEpisode]);
+
   // Switch to All Movies tab with specific pre-filter or section
   const navigateToAllMovies = useCallback((options = {}) => {
     setCatalogInitialGenre(options.genre || null);
@@ -1697,12 +1722,13 @@ function _isExcludedItemImpl(t) {
       {/* Launch animation: single ignition intro lives in index.html (app only). */}
 
       {/* Universal Top Glass Navbar */}
-      {!selectedSeriesForDetails && !selectedMovieForDetails && !activePlayingMovie && !isDownloadsOpen && (
+      {!selectedSeriesForDetails && !selectedMovieForDetails && !activePlayingMovie && !isDownloadsOpen && !isHistoryOpen && (
         <Navbar
           activeTab={selectedSeriesForDetails ? 'series' : activeTab}
           onTabChange={(tab) => {
             setSelectedSeriesForDetails(null);
             setIsDownloadsOpen(false);
+            setIsHistoryOpen(false);
             setCatalogInitialGenre(null);
             setCatalogInitialLanguage(null);
             setCatalogInitialSection(null);
@@ -1736,7 +1762,7 @@ function _isExcludedItemImpl(t) {
       )}
 
       {/* Main Experience Viewport */}
-      <main className={`cine-main-viewport ${activeTab === 'home' || selectedSeriesForDetails || selectedMovieForDetails || isDownloadsOpen ? 'is-bleed' : ''}`}>
+      <main className={`cine-main-viewport ${activeTab === 'home' || selectedSeriesForDetails || selectedMovieForDetails || isDownloadsOpen || isHistoryOpen ? 'is-bleed' : ''}`}>
         {/* Branded first-load state. Shown until the first titles exist: it
             used to depend on `loading`, which is cleared at boot, so a cold
             start showed an empty viewport until the catalog page arrived. */}
@@ -1765,7 +1791,42 @@ function _isExcludedItemImpl(t) {
             </button>
           </div>
         )}
-        {isDownloadsOpen ? (
+        {isHistoryOpen ? (
+          /* ========================================================
+              WATCH HISTORY (on-demand bundle)
+             ======================================================== */
+          <React.Suspense fallback={(
+            <div className="all-movies-empty" role="status">
+              <History size={50} />
+              <h3>Opening watch history</h3>
+              <p>Gathering the titles you have started...</p>
+            </div>
+          )}>
+            <HistoryView
+              items={continueWatchingList}
+              onPlay={handleResumeWatch}
+              onBack={() => {
+                setIsHistoryOpen(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onBrowse={() => {
+                setIsHistoryOpen(false);
+                setActiveTab('home');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onRemove={(id) => {
+                // HistoryView already removed the entry from the progress store;
+                // refresh the shared list and re-run the Continue Watching builder.
+                setContinueWatchingList(prev => prev.filter(m => String(m.id) !== String(id)));
+                setCwSyncTick(Date.now());
+              }}
+              onClear={() => {
+                setContinueWatchingList([]);
+                setCwSyncTick(Date.now());
+              }}
+            />
+          </React.Suspense>
+        ) : isDownloadsOpen ? (
           /* ========================================================
               OFFLINE DOWNLOADS LIBRARY (on-demand bundle)
              ======================================================== */
@@ -1875,18 +1936,7 @@ function _isExcludedItemImpl(t) {
                       <div 
                         key={movie.id} 
                         className="continue-card"
-                        onClick={() => {
-                          if (movie.isSeries || movie.subjectType === 2) {
-                            handlePlayEpisode({
-                              seasonNumber: movie.seasonNumber || 1,
-                              episodeNumber: movie.episodeNumber || 1,
-                              watchProgress: movie.watchProgress
-                            }, movie);
-                          } else {
-                            setPlayerMinimized(false);
-                            setActivePlayingMovie(movie);
-                          }
-                        }}
+                        onClick={() => handleResumeWatch(movie)}
                       >
                         <div className="continue-card-media">
                           <Poster
@@ -2313,6 +2363,16 @@ function _isExcludedItemImpl(t) {
                   <button
                     type="button"
                     className="vf-btn ghost"
+                    onClick={() => { setIsHistoryOpen(true); window.scrollTo({ top: 0, behavior: 'instant' }); }}
+                    aria-label="Watch history"
+                    title="Watch history"
+                    style={{ marginLeft: '8px', width: '44px', padding: 0, flexShrink: 0 }}
+                  >
+                    <History size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    className="vf-btn ghost"
                     onClick={() => { setDownloadTarget(null); setIsDownloadsOpen(true); }}
                     aria-label="Open downloads"
                     title="Downloads"
@@ -2372,6 +2432,7 @@ function _isExcludedItemImpl(t) {
         onTabChange={(tab) => {
           setSelectedSeriesForDetails(null);
           setIsDownloadsOpen(false);
+          setIsHistoryOpen(false);
           setActiveTab(tab);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}

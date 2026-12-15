@@ -217,6 +217,50 @@ const UP_NEXT_COUNTDOWN_SECONDS = 10;
 const retriedOnceIds = new Set();
 const unresolvableIds = new Set();
 
+/* ---- TV remote focus helpers (ERR-36 follow-up) ---------------------------
+   TV remotes cannot hover or click: the player's own chrome (top bar, bottom
+   bar and popup menus) must be reachable with the D-pad. tv.js deliberately
+   leaves ALL keys to the player while .pro-player-root is mounted, so the
+   player runs its own focus ring: ArrowDown/Up with nothing focused reveals
+   the controls and lands focus on the first control; from there the D-pad
+   moves spatially between visible controls, Enter activates the focused
+   button natively, and Back/Escape steps out one level. */
+const TV_CTRL_SEL = 'button:not([disabled]), [role="button"], .menu-option';
+function tvVisibleControls(root) {
+  const out = [];
+  if (!root) return out;
+  for (const el of root.querySelectorAll(TV_CTRL_SEL)) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity || '1') < 0.05) continue;
+    out.push({ el, x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  }
+  return out;
+}
+function tvNextControl(root, fromEl, dx, dy) {
+  const from = fromEl.getBoundingClientRect();
+  const fx = from.left + from.width / 2;
+  const fy = from.top + from.height / 2;
+  let best = null;
+  let bestScore = Infinity;
+  for (const c of tvVisibleControls(root)) {
+    if (c.el === fromEl) continue;
+    const ddx = c.x - fx;
+    const ddy = c.y - fy;
+    const primary = dx !== 0 ? ddx * dx : ddy * dy;
+    const cross = dx !== 0 ? Math.abs(ddy) : Math.abs(ddx);
+    if (primary < 6) continue;
+    const score = Math.sqrt(primary) + cross * 2.2;
+    if (score < bestScore) { bestScore = score; best = c.el; }
+  }
+  return best;
+}
+function tvFirstControl(root) {
+  const ctrls = tvVisibleControls(root);
+  return ctrls.length ? ctrls[0].el : null;
+}
+
 export default function VideoPlayer({ movie, onClose, isMinimized = false, onMinimizeRequest = null }) {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -2124,6 +2168,58 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       const isBackKey = e.key === 'Escape' || e.key === 'Back' || e.key === 'BrowserBack' ||
         e.key === 'GoBack' || e.keyCode === 461 || e.keyCode === 10009;
       const key = isBackKey ? 'escape' : e.key.toLowerCase();
+
+      // ---- TV remote: reach the player chrome with the D-pad --------------
+      // tv.js hands every key to the player while it is mounted, so focus
+      // navigation for the player's own buttons lives here: Down with nothing
+      // focused reveals the controls and focuses the first one; arrows then
+      // move between visible controls; Enter activates a focused control
+      // natively; Back/Escape closes the open menu, else releases focus, else
+      // falls through to the normal close-player handler.
+      if (document.documentElement.classList.contains('tv-mode')) {
+        const pr = document.querySelector('.pro-player-root');
+        if (pr) {
+          const ae = document.activeElement;
+          const onControl = !!(ae && ae !== document.body && pr.contains(ae) && ae.closest(TV_CTRL_SEL));
+          const tvDir = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
+          if (key === 'escape') {
+            if (menusOpenRef.current) { e.preventDefault(); closeAllMenus(); return; }
+            if (onControl) { e.preventDefault(); ae.blur(); triggerShowControls(); return; }
+            // nothing focused: fall through to the normal close-player handler
+          } else if (onControl) {
+            if (tvDir) {
+              e.preventDefault();
+              triggerShowControls();
+              const next = tvNextControl(pr, ae, tvDir[0], tvDir[1]);
+              if (next) {
+                next.focus({ preventScroll: true });
+                next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+              }
+              return;
+            }
+            if (key === 'enter' || key === ' ' || key === 'select') {
+              const tag = (ae.tagName || '').toUpperCase();
+              if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return; // native click
+              e.preventDefault();
+              ae.click();
+              return;
+            }
+          } else if (key === 'arrowdown') {
+            e.preventDefault();
+            triggerShowControls();
+            // React renders the controls asynchronously — focus after the
+            // chrome is actually visible, otherwise tvFirstControl() sees only
+            // hidden nodes and focus stays on <body>.
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                const first = tvFirstControl(pr);
+                if (first) first.focus({ preventScroll: true });
+              });
+            });
+            return;
+          }
+        }
+      }
 
       switch (key) {
         case ' ':
