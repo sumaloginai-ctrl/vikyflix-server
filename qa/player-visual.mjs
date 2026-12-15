@@ -178,10 +178,17 @@ const MENU_SNAPSHOT = `(() => {
   const menu = document.querySelector('.pro-player-root .floating-menu');
   if (!menu) return { error: 'no menu' };
   const r = menu.getBoundingClientRect();
+  const cs = getComputedStyle(menu);
+  const bg = cs.backgroundColor || '';
+  const m = bg.match(/rgba?\\(([^)]+)\\)/);
+  const alpha = m ? (m[1].split(',').length === 4 ? Number(m[1].split(',')[3]) : 1) : 0;
   return {
     cls: menu.className,
     rect: { x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1), right: +r.right.toFixed(1), bottom: +r.bottom.toFixed(1) },
-    count: document.querySelectorAll('.pro-player-root .floating-menu').length
+    count: document.querySelectorAll('.pro-player-root .floating-menu').length,
+    bg,
+    alpha,
+    backdrop: cs.backdropFilter || cs.webkitBackdropFilter || ''
   };
 })()`;
 
@@ -292,6 +299,9 @@ try {
     if (menu.error) { check(`(d) ${name} popover inside 360x800`, false, menu); continue; }
     const label = `(d) ${name} popover inside 360x800 ${rectStr(menu.rect)}`;
     check(label, insideViewport(menu.rect, 360, 800) && menu.count === 1, { rect: menu.rect, count: menu.count });
+    // ERR-35 guard (owner field report 2026-12-15: video bled through the
+    // glass QUALITY/SLEEP TIMER panel). Opaque + filter-free, always.
+    check(`(d) ${name} popover is opaque at 360 (no video bleed)`, menu.alpha >= 0.95 && (!menu.backdrop || menu.backdrop === 'none'), { bg: menu.bg, alpha: menu.alpha, backdrop: menu.backdrop });
     if (name === 'quality') screenshots.push(await shot('portrait-quality-menu-open.png'));
     await closeMenu(prefix);
   }
@@ -332,6 +342,10 @@ try {
     const menu = await openMenu(prefix);
     if (menu.error) { check(`(d) ${name} popover inside 390x844`, false, menu); continue; }
     check(`(d) ${name} popover inside 390x844 ${rectStr(menu.rect)}`, insideViewport(menu.rect, 390, 844) && menu.count === 1, { rect: menu.rect, count: menu.count });
+    // ERR-35 guard: a translucent/glass menu lets the playing video bleed
+    // through the panel on Android WebViews (owner field report 2026-12-15).
+    const opaque = menu.alpha >= 0.95 && (!menu.backdrop || menu.backdrop === 'none');
+    check(`(d) ${name} popover is opaque (no video bleed)`, opaque, { bg: menu.bg, alpha: menu.alpha, backdrop: menu.backdrop });
     await closeMenu(prefix);
   }
 
