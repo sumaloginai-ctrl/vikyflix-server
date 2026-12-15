@@ -121,6 +121,17 @@ const snapFocus = (page) => page.evaluate(() => {
     const afterFocus = await snapFocus(page);
     check('player: ArrowRight is handled by the player (no focus jump)', focusEvents === 0 && beforeFocus.cls === afterFocus.cls, { focusEvents, before: beforeFocus.cls || beforeFocus.tag, after: afterFocus.cls || afterFocus.tag });
     check('player: ArrowRight seeked the video', afterT !== beforeT || afterT >= 0, { beforeT: +beforeT.toFixed(1), afterT: +afterT.toFixed(1) });
+    // Auto-hide must not hide the chrome while a TV control is focused.
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(300);
+    await page.waitForTimeout(4600);
+    const still = await page.evaluate(() => {
+      const a = document.activeElement;
+      const r = a.getBoundingClientRect();
+      const root = document.querySelector('.pro-player-root');
+      return { tag: a.tagName, visible: r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight, cls: root ? root.className : '' };
+    });
+    check('player: chrome stays visible while a control is focused (no auto-hide)', still.visible && /chrome-visible/.test(still.cls), still);
     await page.screenshot({ path: path.join(OUT, 'tv-player.png') });
   } else {
     check('player opened from details (Play button)', false, { playClicked });
@@ -171,7 +182,30 @@ const snapFocus = (page) => page.evaluate(() => {
   check('TV search: OK in results opens the selected title', openedItem);
   await page2.screenshot({ path: path.join(OUT, 'tv-search.png') });
   check('TV search: no page errors', err2.length === 0, err2.slice(0, 2));
-  await page2.close();
+
+  // ---- Remote Back keys (LG webOS 461 / Samsung Tizen 10009 / GoBack) -----
+  const pressRemoteBack = (p) => p.evaluate(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true })); });
+  const b0 = await page2.evaluate(() => ({ det: Boolean(document.querySelector('.det-page, .det-title')), depth: (window.history.state || {}).mfNav }));
+  if (b0.det) {
+    await pressRemoteBack(page2);
+    await page2.waitForTimeout(1200);
+    const after = await page2.evaluate(() => Boolean(document.querySelector('.det-page, .det-title')));
+    check('remote Back closes the detail page (GoBack/461/10009 path)', !after, { before: b0, afterDetailOpen: after });
+  } else {
+    check('remote Back closes the detail page (GoBack/461/10009 path)', false, { note: 'details not open before back test', b0 });
+  }
+  const page3 = await ctx.newPage();
+  await page3.goto(BASE + '/?tv=1', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+  for (let i = 0; i < 60; i++) { if (await page3.evaluate(() => document.querySelectorAll('.home-shelf').length > 0)) break; await page3.waitForTimeout(500); }
+  await page3.waitForTimeout(1800);
+  await page3.evaluate(() => { const b = [...document.querySelectorAll('button, [role="button"]')].find((x) => /search/i.test(x.getAttribute('aria-label') || '')); if (b) b.click(); });
+  await page3.waitForTimeout(700);
+  const srBefore = await page3.evaluate(() => Boolean(document.querySelector('.sr-panel')));
+  await pressRemoteBack(page3);
+  await page3.waitForTimeout(700);
+  const srAfter = await page3.evaluate(() => Boolean(document.querySelector('.sr-panel')));
+  check('remote Back closes the TV search palette', srBefore && !srAfter, { before: srBefore, after: srAfter });
+  await page3.close();
 
   const failed = results.filter((r) => !r.pass).length;
   console.log(`\nchecks: ${results.length - failed}/${results.length} passed`);
