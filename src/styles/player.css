@@ -761,9 +761,18 @@
   padding: 0.4rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--ply-line);
-  background: var(--ply-glass);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  /* OPAQUE on purpose (owner field report 2026-12-15: "what kind of fix is
+     this" — a dark diagonal from the playing video crossed the QUALITY /
+     SLEEP TIMER menu). The old glass style (rgba .94 + backdrop blur) let the
+     video bleed through the panel on Android WebViews / when a hardware video
+     overlay sits under a filtered layer. A solid surface + isolation makes the
+     menu unreadable-proof on every renderer; the 1px line + shadow keep the
+     lifted look. */
+  background: #0b0e15 !important;
+  isolation: isolate;
+  will-change: transform;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   box-shadow: var(--shadow-modal);
   animation: ply-menu-in var(--dur-fast) var(--ease-out) both;
 }
@@ -2441,4 +2450,11 @@
   }
 
   .pro-player-root .ply-upnext-play span { display: none; }
+}
+
+/* Light theme: premium re-tints every .floating-menu white with !important
+   (line 1743). The player surface is always dark, so player menus stay dark. */
+html[data-theme="light"] .pro-player-root .floating-menu {
+  background: #0b0e15 !important;
+  color: var(--ply-ink) !important;
 }
