@@ -54,6 +54,14 @@ import {
 } from 'lucide-react';
 import { API_BASE, getApiBase, IS_NATIVE_APP } from './config';
 import { useTvNavigation, IS_TV } from './tv';
+
+// TV perf (ERR-37 follow-up, owner report 2026-12-16 "very slow in the TV +
+// alignment issue"): a TV chip cannot build 282 shelf cards or parse a
+// 6000-title catalog smoothly. On TV each home shelf is capped at 12 cards,
+// only the first 6 genre shelves render, and the catalog request is 3000
+// titles. The rows also no longer reserve wrong intrinsic heights (CSS below).
+const TV_SHELF_CAP = 12;
+const shelfCap = (n) => (IS_TV ? Math.min(n, TV_SHELF_CAP) : n);
 import { consumeBack, backDepth, onBackDepthChange } from './backNav';
 import { getMediaPoster, formatCleanTitle } from './utils/mediaUtils';
 import { isCompactCatalog, expandCompactCatalog } from './catalogCompact';
@@ -983,10 +991,9 @@ export default function App() {
       // Single source of TV detection (tv.js): TV APK UA, TV device UAs and
       // ?tv=1 — the same flag that drives spatial navigation, so the bounded
       // catalog and the TV navigator can never disagree (ERR-36).
-      const isTvDevice = IS_TV;
-      const catalogQs = (limit, withForce) => [
+      const isTvDevice = IS_TV;      const catalogQs = (limit, withForce) => [
         withForce && force ? 'refresh=1' : '',
-        limit ? `limit=${limit}` : (isTvDevice ? 'limit=6000' : ''),
+        limit ? `limit=${limit}` : (isTvDevice ? 'limit=3000' : ''),
         // The compact encoding (web/src/catalogCompact.js): the same catalog,
         // a fifth smaller and quicker to read. A server that predates it
         // ignores the parameter and answers in the full format, which is
@@ -1451,7 +1458,7 @@ function _isExcludedItemImpl(t) {
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
       })
-      .slice(0, 18);
+      .slice(0, shelfCap(18));
   }, [unifiedCatalog, itemHasPoster]);
 
   // The chart leads with what's actually watched on MovieFlix (server's
@@ -1578,7 +1585,7 @@ function _isExcludedItemImpl(t) {
         if (r !== 0) return r;
         return (parseFloat(b.metadata?.rating || b.rating || 0)) - (parseFloat(a.metadata?.rating || a.rating || 0));
       })
-      .slice(0, 24);
+      .slice(0, shelfCap(24));
   }, [unifiedCatalog, itemHasPoster]);
 
   // Recently Added = what entered OUR app this week, arrival order.
@@ -1586,7 +1593,7 @@ function _isExcludedItemImpl(t) {
     return unifiedCatalog
       .filter(m => isRecentlyAddedItem(m) && !isNewReleaseItem(m) && itemHasPoster(m) && !m.posterDead && !isExcludedItem(m))
       .sort((a, b) => (b.discoveredAt || 0) - (a.discoveredAt || 0))
-      .slice(0, 24);
+      .slice(0, shelfCap(24));
   }, [unifiedCatalog, itemHasPoster]);
 
   // 5. Action & High-Octane — merged shelf: movies + a few series
@@ -1676,7 +1683,7 @@ function _isExcludedItemImpl(t) {
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
       })
-      .slice(0, 18);
+      .slice(0, shelfCap(18));
   }, [unifiedCatalog, itemHasPoster]);
 
   // Holiday collection — Christmas & festive, seasonal shelf.
@@ -1689,7 +1696,7 @@ function _isExcludedItemImpl(t) {
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
       })
-      .slice(0, 18);
+      .slice(0, shelfCap(18));
   }, [unifiedCatalog, itemHasPoster]);
 
 
@@ -1697,6 +1704,7 @@ function _isExcludedItemImpl(t) {
   const homeGenreShelves = useMemo(() => {
     const shelves = [];
     for (const g of GENRE_RULES) {
+      if (IS_TV && shelves.length >= 6) break;
       const items = unifiedCatalog
         .filter(m => (m._primaryGenre || pickPrimaryGenre(m._genres || [])) === g.id && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
         .sort((a, b) => {
@@ -1705,7 +1713,7 @@ function _isExcludedItemImpl(t) {
           if (ya !== yb) return yb - ya;
           return getItemRecency(b) - getItemRecency(a);
         })
-        .slice(0, 18);
+        .slice(0, shelfCap(18));
       if (items.length >= 2) shelves.push({ id: g.id, title: g.label + ' Movies', icon: g.icon, items });
     }
     return shelves;

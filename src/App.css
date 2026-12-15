@@ -7404,8 +7404,12 @@ html, body {
 .tv-mode .series-card,
 .tv-mode .continue-card,
 .tv-mode .movie-list-item {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 300px;
+  /* ERR-37 follow-up (owner 2026-12-16): content-visibility reserved 300px per
+     card while real TV rows are 376-393px, so shelves jumped as they scrolled
+     into view. Rows are capped to 12 cards on TV, so full render is cheap and
+     every row keeps its true height. */
+  content-visibility: visible;
+  contain-intrinsic-size: none;
 }
 
 /* Next-episode button in the bottom controls bar (web series) */
