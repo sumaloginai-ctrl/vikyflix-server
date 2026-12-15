@@ -307,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 116,
-    versionName: '2.12.5',
+    versionCode: 117,
+    versionName: '2.12.6',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.12.5 — Smoother Android app: the app shell now skips the heavy glass/blur effects that made the WebView stutter while scrolling and opening sheets. Website keeps its glass look. Also includes: title-page Download button, solid player menus, visible cast button.'
-      : 'MovieFlix 2.12.5 — Smoother Android app: the app shell now skips the heavy glass/blur effects that made the WebView stutter while scrolling and opening sheets. Website keeps its glass look. Also includes: title-page Download button, solid player menus, visible cast button.'
+      ? 'MovieFlix TV 2.12.6 — TV fix: one remote press now moves focus once (a second hidden navigator was double-moving every press), Enter opens the focused card, scrolling is instant with no glass effects stalling the TV, and the player keeps its own remote keys. Also: title-page Download button, solid player menus, smoother Android app.'
+      : 'MovieFlix 2.12.6 — TV fix: one remote press now moves focus once (a second hidden navigator was double-moving every press), Enter opens the focused card, scrolling is instant with no glass effects stalling the TV, and the player keeps its own remote keys. Also: title-page Download button, solid player menus, smoother Android app.'
   });
 });
 
