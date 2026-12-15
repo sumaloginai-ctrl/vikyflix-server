@@ -17,14 +17,38 @@ import { IS_NATIVE_APP } from './config';
  *     and Enter/Space clicks whatever is focused — even plain div cards.
  */
 
+// TV-ish user agents: dedicated TV APK ("MovieFlixTV"), Android TV / Google TV,
+// Samsung Tizen, LG webOS, Fire TV, Apple TV, HbbTV and generic Smart-TV UAs.
+const TV_UA = /MovieFlixTV|SMART-TV|SmartTV|Tizen|Web0S|WebOS|Android ?TV|GoogleTV|Google ?TV|BRAVIA|AFT[A-Z]?|FireTV|Fire ?TV|CrKey|Chromecast|AppleTV|HbbTV|Viera|NetCast|Philips|MiTV|PatchWall|SHIELD|NVIDIA/i;
+
+const hasTvQuery = () => {
+  try { return new URLSearchParams(window.location.search).get('tv') === '1'; } catch (e) { return false; }
+};
+
 export const IS_TV = (() => {
   if (typeof window === 'undefined') return false;
-  if (new URLSearchParams(window.location.search).get('tv') === '1') return true;
-  if (!IS_NATIVE_APP) return false;
-  const ua = navigator.userAgent || '';
-  // "MovieFlixTV" is appended by the dedicated TV APK's capacitor config.
-  return ua.includes('MovieFlixTV') || /TV|BRAVIA|AFT|FireTV|Chromecast|Android TV/i.test(ua) || ua.includes('CrKey');
+  if (hasTvQuery()) return true;
+  return TV_UA.test(navigator.userAgent || '');
 })();
+
+// Some TV browsers mask their UA (plain Android/Chrome). A big screen with no
+// hover and no fine pointer is a TV-like environment: the first arrow key
+// switches TV mode on, exactly like the old tvMode.js detector did — but this
+// module stays the ONLY spatial navigator (two navigators fighting over one
+// keypress moved focus twice; owner report 2026-12-15).
+function tvEnvLikely() {
+  if (typeof window === 'undefined') return false;
+  if (hasTvQuery()) return true;
+  if (TV_UA.test(navigator.userAgent || '')) return true;
+  try {
+    const big = Math.max(window.innerWidth, window.innerHeight) >= 1024;
+    const noHover = window.matchMedia('(hover: none)').matches;
+    const noFine = window.matchMedia('(pointer: fine)').matches === false;
+    return big && noHover && noFine;
+  } catch (e) {
+    return false;
+  }
+}
 
 const FOCUSABLE = [
   'button:not([disabled])',
@@ -65,6 +89,7 @@ function nearestInDirection(cur, candidates, dx, dy) {
   let best = null;
   let bestScore = Infinity;
   for (const el of candidates) {
+    if (!el.isConnected) continue;
     const r = el.getBoundingClientRect();
     const c = center(r);
     const ddx = c.x - from.x;
@@ -89,15 +114,13 @@ function nearestInDirection(cur, candidates, dx, dy) {
  *  sticky header (top) and the mobile dock (bottom). */
 function focusAndReveal(el, instant) {
   el.focus({ preventScroll: true });
-  const behavior = instant ? 'auto' : 'smooth';
-  el.scrollIntoView({ block: 'nearest', inline: 'center', behavior });
-  if (instant) return;
-  requestAnimationFrame(() => {
-    const r = el.getBoundingClientRect();
-    if (r.top < 90 || r.bottom > window.innerHeight - 110) {
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
-  });
+  // Instant scrolling on TV: animated smooth-scroll runs on the main thread in
+  // TV browsers and makes remote presses feel sluggish / out of sync.
+  el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
+  const r = el.getBoundingClientRect();
+  if (r.top < 90 || r.bottom > window.innerHeight - 110) {
+    el.scrollIntoView({ block: 'center', behavior: 'auto' });
+  }
 }
 
 /** Scroll the page (or the app's scrollable container, if it isn't the
@@ -118,26 +141,42 @@ function scrollPageBy(dy, instant) {
     ? (t.scrollHeight - t.scrollTop - t.clientHeight < 8)
     : (t.scrollTop < 8);
   if (atEdge) return false;
-  t.scrollBy({ top: dy, behavior: instant ? 'auto' : 'smooth' });
+  t.scrollBy({ top: dy, behavior: 'auto' });
   return true;
 }
 
 export function useTvNavigation() {
   useEffect(() => {
-    if (!IS_TV) return undefined;
-
-    document.documentElement.classList.add('tv-mode');
+    const html = document.documentElement;
+    // ONE navigator for every TV surface (owner report 2026-12-15: the old
+    // tvMode.js module added a second arrow-key navigator on top of this one,
+    // so every remote press moved focus TWICE and the UI felt broken/messy).
+    // tvMode.js is no longer imported; this hook owns detection + navigation.
+    let tvActive = IS_TV;
+    const activateTv = () => {
+      if (tvActive) return;
+      tvActive = true;
+      html.classList.add('tv-mode');
+      try { window.dispatchEvent(new CustomEvent('movieflix:tvmode')); } catch (e) {}
+    };
 
     // Land focus on the first card shortly after boot so the user
     // immediately sees where the remote cursor is.
-    const bootFocus = setTimeout(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
-      const first = [...document.querySelectorAll(FOCUSABLE)].find(isVisible);
-      if (first) {
-        if (!first.hasAttribute('tabindex') && first.tabIndex < 0) first.setAttribute('tabindex', '-1');
-        focusAndReveal(first);
-      }
-    }, 1400);
+    let bootFocus = null;
+    const scheduleBootFocus = () => {
+      bootFocus = setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const first = [...document.querySelectorAll(FOCUSABLE)].find(isVisible);
+        if (first) {
+          if (!first.hasAttribute('tabindex') && first.tabIndex < 0) first.setAttribute('tabindex', '-1');
+          focusAndReveal(first, true);
+        }
+      }, 1400);
+    };
+    if (tvActive) {
+      html.classList.add('tv-mode');
+      scheduleBootFocus();
+    }
 
     // Perf: scanning the whole DOM per key press is expensive on TV
     // chipsets, so the focusable-candidate list is cached briefly and
@@ -152,6 +191,18 @@ export function useTvNavigation() {
     const onKeyDown = (e) => {
       const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
       const active = document.activeElement;
+      // Not in TV mode yet: only a D-pad direction from a TV-like environment
+      // (big screen, no hover/pointer, or a TV user agent) switches it on.
+      // This same press then moves focus — never a dead first press.
+      if (!tvActive) {
+        if (!dir || !tvEnvLikely()) return;
+        activateTv();
+      }
+
+      // The video player owns the remote keys while it is open: Left/Right
+      // seek, Up/Down volume, Enter/Space play-pause, Escape/remote-Back close.
+      // Spatial navigation must not move focus and fight for the same press.
+      if (document.querySelector('.pro-player-root')) return;
 
       // The search modal runs its own keyboard system (arrow-highlight +
       // Enter opens) — spatial navigation must not fight it.
@@ -222,11 +273,17 @@ export function useTvNavigation() {
       }
     };
 
+    // Geometry changes on scroll/reflow — never navigate against a stale cache.
+    const invalidateCandidates = () => { candidateCacheAt = 0; };
+    window.addEventListener('scroll', invalidateCandidates, { passive: true, capture: true });
+    window.addEventListener('resize', invalidateCandidates, { passive: true });
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
       clearTimeout(bootFocus);
       window.removeEventListener('keydown', onKeyDown, true);
-      document.documentElement.classList.remove('tv-mode');
+      window.removeEventListener('scroll', invalidateCandidates, { capture: true });
+      window.removeEventListener('resize', invalidateCandidates);
+      html.classList.remove('tv-mode');
     };
   }, []);
 }

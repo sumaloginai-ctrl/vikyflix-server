@@ -972,8 +972,10 @@ export default function App() {
       // TV browsers/weak devices: parse a bounded catalog (the server
       // returns the most recent N with the true total). 40 MB of JSON on a
       // TV chip froze the UI and made remote presses feel dead.
-      const TV_UA = /SMART-TV|SmartTV|Tizen|Web0S|WebOS|Android ?TV|BRAVIA|AFT|CrKey|GoogleTV|AppleTV|HbbTV|Viera|NetCast|Philips/i;
-      const isTvDevice = TV_UA.test(navigator.userAgent || '');
+      // Single source of TV detection (tv.js): TV APK UA, TV device UAs and
+      // ?tv=1 — the same flag that drives spatial navigation, so the bounded
+      // catalog and the TV navigator can never disagree (ERR-36).
+      const isTvDevice = IS_TV;
       const catalogQs = (limit, withForce) => [
         withForce && force ? 'refresh=1' : '',
         limit ? `limit=${limit}` : (isTvDevice ? 'limit=6000' : ''),

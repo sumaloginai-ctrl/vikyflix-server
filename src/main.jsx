@@ -17,9 +17,12 @@ import './styles/theme-christmas.css'
 import './styles/native-perf.css'
 import { initTelemetry, reportAppError } from './telemetry.js'
 import { initActivity } from './activity.js'
-import { initTvMode } from './tvMode.js'
 import { initTheme } from './theme.js'
 import { registerServiceWorker } from './sw-register.js'
+// NOTE: tvMode.js is intentionally NOT imported any more (ERR-36). It ran a
+// second arrow-key navigator alongside tv.js's useTvNavigation(), so every
+// remote press moved focus twice and TV navigation felt broken. tv.js now owns
+// TV detection (UA, ?tv=1, first-arrow on TV-like environments) and navigation.
 // Native shell detection FIRST: the performance profile CSS keys off this
 // class, and it must exist before the first paint inside the APK/TV shell.
 try {
@@ -28,7 +31,6 @@ try {
   }
 } catch (e) {}
 
-initTvMode()
 initTheme()
 // PWA offline shell (website only; PROD only; no-op inside the Capacitor
 // APK/TV shells). Logs only - it never reloads the page.
