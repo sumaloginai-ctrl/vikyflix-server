@@ -1,0 +1,82 @@
+/* ============================================================================
+   Native (Capacitor) performance profile — Android WebView / TV WebView.
+
+   Why this file exists (owner field report 2026-12-15: "UI stutter in the
+   Android app"): the app bundle runs inside the system WebView, which is far
+   slower than Chrome at two things this UI uses heavily —
+     1. `backdrop-filter` (104 declarations across the skin layers): every
+        glass panel re-blurs the layer behind it on EVERY frame it overlaps
+        scrolling content. On a phone WebView that shows up as jank while
+        scrolling and while opening sheets.
+     2. `filter: blur(40-65px)` decorative washes on full-page artwork: a huge
+        offscreen surface re-rasterised on scroll/resize.
+     3. animated smooth-scroll (`scroll-behavior: smooth` + scrollTo smooth):
+        WebView renders those animations on the main thread and drops frames.
+   The website (Chrome) keeps its glass look; the native shells get a solid,
+   crisp profile instead. Video playback, layout, colors and animations are
+   unchanged — only the expensive blur/glass paths are flattened.
+
+   Activated by `html.mf-native` (set in main.jsx when Capacitor reports a
+   native platform). No effect in a browser.
+   ========================================================================== */
+
+/* NOTE: the CSS minifier merges rules with IDENTICAL selector lists and keeps
+   only one of the backdrop-filter pair (observed: it kept -webkit- only, so
+   Chrome still applied premium's unprefixed blur). The selector lists below
+   are deliberately slightly different (`:not(.zz)` is always true for these
+   nodes) so BOTH declarations survive into the bundle. */
+html.mf-native,
+html.mf-native *,
+html.mf-native *::before,
+html.mf-native *::after {
+  backdrop-filter: none !important;
+}
+html.mf-native:not(.zz),
+html.mf-native *:not(.zz),
+html.mf-native *::before,
+html.mf-native *::after {
+  -webkit-backdrop-filter: none !important;
+}
+/* Two premium pill/arrow controls that keep their own backdrop rule. */
+html.mf-native .home-shelf__arrow,
+html.mf-native .home-hero__rating {
+  backdrop-filter: none !important;
+}
+html.mf-native .home-shelf__arrow:not(.zz),
+html.mf-native .home-hero__rating:not(.zz) {
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Without blur the glass tokens must carry the contrast themselves. */
+html.mf-native {
+  --bg-glass: rgba(9, 11, 18, 0.965);
+  --bg-glass-strong: rgba(7, 8, 13, 0.99);
+  --pm-glass: rgba(12, 15, 25, 0.965);
+}
+html.mf-native[data-theme="light"] {
+  --bg-glass: rgba(255, 255, 255, 0.97);
+  --bg-glass-strong: rgba(255, 255, 255, 0.995);
+  --pm-glass: rgba(255, 255, 255, 0.975);
+}
+
+/* Crisp scrolling: WebView animates `behavior: smooth` on the main thread. */
+html.mf-native,
+html.mf-native * {
+  scroll-behavior: auto !important;
+}
+
+/* Full-page decorative washes: keep the art, drop the multi-megapixel blur. */
+html.mf-native .det-hero-art .det-hero-backdrop .vf-poster > .vf-poster-img {
+  filter: none !important;
+}
+html.mf-native .home-hero::before,
+html.mf-native .home-hero::after {
+  filter: none !important;
+}
+html.mf-native .cine-platform-root::before {
+  filter: none !important;
+}
+html.mf-native .detail-page::before,
+html.mf-native .det-page::before {
+  filter: none !important;
+}

@@ -11,11 +11,23 @@ import './styles/premium.css'
 // (owner-controlled activation; every rule scoped under it, so the
 // default look is byte-identical when the attribute is absent).
 import './styles/theme-christmas.css'
+// Native (Capacitor) performance profile: the Android WebView is much slower
+// than Chrome at backdrop-filter / animated smooth-scroll, which is what the
+// owner feels as "UI stutter in the app". Must load after the skin layers.
+import './styles/native-perf.css'
 import { initTelemetry, reportAppError } from './telemetry.js'
 import { initActivity } from './activity.js'
 import { initTvMode } from './tvMode.js'
 import { initTheme } from './theme.js'
 import { registerServiceWorker } from './sw-register.js'
+// Native shell detection FIRST: the performance profile CSS keys off this
+// class, and it must exist before the first paint inside the APK/TV shell.
+try {
+  if (window.Capacitor?.isNativePlatform?.()) {
+    document.documentElement.classList.add('mf-native')
+  }
+} catch (e) {}
+
 initTvMode()
 initTheme()
 // PWA offline shell (website only; PROD only; no-op inside the Capacitor
