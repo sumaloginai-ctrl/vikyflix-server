@@ -127,6 +127,51 @@ const snapFocus = (page) => page.evaluate(() => {
   }
 
   check('no console errors', consoleErrors.length === 0, consoleErrors.slice(0, 3));
+  await page.screenshot({ path: path.join(OUT, 'tv-player.png') });
+
+  // ---- TV search: on-screen keyboard + results via D-pad (fresh page) -----
+  const page2 = await ctx.newPage();
+  const err2 = [];
+  page2.on('pageerror', (e) => err2.push(e.message));
+  await page2.goto(BASE + '/?tv=1', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+  for (let i = 0; i < 60; i++) { if (await page2.evaluate(() => document.querySelectorAll('.home-shelf').length > 0)) break; await page2.waitForTimeout(500); }
+  await page2.waitForTimeout(2000);
+  const opened = await page2.evaluate(() => {
+    const b = [...document.querySelectorAll('button, [role="button"]')].find((x) => /search/i.test(x.getAttribute('aria-label') || ''));
+    if (b) { b.click(); return true; }
+    return false;
+  });
+  check('TV search: navbar search button opens the palette', opened);
+  await page2.waitForTimeout(700);
+  const kbd = await page2.evaluate(() => ({
+    panel: Boolean(document.querySelector('.sr-panel')),
+    kbd: Boolean(document.querySelector('.sr-tv-kbd')),
+    keys: document.querySelectorAll('.sr-tv-key').length,
+    active: (document.activeElement && document.activeElement.className || '').includes('sr-tv-key'),
+    activeText: (document.activeElement && document.activeElement.textContent || '').trim()
+  }));
+  check('TV search: on-screen keyboard renders with 39 keys and focus on A', kbd.panel && kbd.kbd && kbd.keys === 39 && kbd.active && kbd.activeText === 'A', kbd);
+  // type "bad": B (right, OK) · A (left, OK) · D (right×3, OK)
+  await page2.keyboard.press('ArrowRight'); await page2.keyboard.press('Enter');
+  await page2.keyboard.press('ArrowLeft'); await page2.keyboard.press('Enter');
+  await page2.keyboard.press('ArrowRight'); await page2.keyboard.press('ArrowRight'); await page2.keyboard.press('ArrowRight'); await page2.keyboard.press('Enter');
+  await page2.waitForTimeout(600);
+  const typed = await page2.evaluate(() => ({ q: (document.querySelector('.sr-input') || {}).value || '', results: document.querySelectorAll('.sr-item').length }));
+  check('TV search: OK on keys types into the query and results appear', typed.q === 'bad' && typed.results > 0, typed);
+  await page2.keyboard.press('ArrowUp'); // top row -> results pane
+  await page2.waitForTimeout(200);
+  const toResults = await page2.evaluate(() => ({
+    pane: document.querySelector('.sr-tv-kbd') ? document.querySelector('.sr-tv-kbd').className : '',
+    activeItem: document.querySelectorAll('.sr-item.is-active').length
+  }));
+  check('TV search: Up from top row moves to the results pane', /is-results/.test(toResults.pane) && toResults.activeItem === 1, toResults);
+  await page2.keyboard.press('Enter');
+  await page2.waitForTimeout(1800);
+  const openedItem = await page2.evaluate(() => Boolean(document.querySelector('.det-page, .det-title, .pro-player-root')));
+  check('TV search: OK in results opens the selected title', openedItem);
+  await page2.screenshot({ path: path.join(OUT, 'tv-search.png') });
+  check('TV search: no page errors', err2.length === 0, err2.slice(0, 2));
+  await page2.close();
 
   const failed = results.filter((r) => !r.pass).length;
   console.log(`\nchecks: ${results.length - failed}/${results.length} passed`);

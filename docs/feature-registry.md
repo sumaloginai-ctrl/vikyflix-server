@@ -116,6 +116,9 @@ paths), `webos` = LG webOS IPK track, `pc` = owner tooling on the build PC,
 | F-66 | Android install-outcome telemetry | android | update modal (automatic) | web/android/.../InstallOutcomeStore.java, MainActivity.java, AutoRelaunchReceiver.java, web/src/telemetry.js, server/telemetry.js | PackageInstaller session broadcast, telemetry intake | live (device row pending) |
 | F-67 | Single-instance launcher guard (no ghost servers) | pc | automatic on every start/restart | server/index.js, server/watchdog.bat, run_service.bat, start-vickyflix.bat, start-server.bat/.vbs | port probe, PID tracking | live (ERR-2 fixed) |
 | F-68 | OTA version bump automation | pc | release procedure | scripts/bump-version.ps1 | both version files | live (validated 110->111) |
+| F-69 | TV on-screen search keyboard (39-key D-pad keypad + results pane) | tv | TV search palette (html.tv-mode) | web/src/components/SearchModal.jsx, web/src/styles/search.css | keypad state, tv-mode detection / movieflix:tvmode event | live |
+| F-70 | TV remote navigation of player controls (Down reveals + focuses, arrows move, Enter activates, Back steps out) | tv | player while html.tv-mode | web/src/VideoPlayer.jsx (TV_CTRL_SEL helpers + handleKeyDown TV branch) | TV_CTRL_SEL/DOM focus | live |
+| F-71 | Watch History screen (Resume / Remove / Clear with confirm) | web, android, tv | My List header History icon | web/src/components/HistoryView.jsx, web/src/styles/history.css, web/src/App.jsx | watchHistory store + continueWatchingList | live |
 
 ## Platform couplings (change one side, must change the other)
 
