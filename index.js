@@ -307,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 117,
-    versionName: '2.12.6',
+    versionCode: 118,
+    versionName: '2.13.0',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.12.6 — TV fix: one remote press now moves focus once (a second hidden navigator was double-moving every press), Enter opens the focused card, scrolling is instant with no glass effects stalling the TV, and the player keeps its own remote keys. Also: title-page Download button, solid player menus, smoother Android app.'
-      : 'MovieFlix 2.12.6 — TV fix: one remote press now moves focus once (a second hidden navigator was double-moving every press), Enter opens the focused card, scrolling is instant with no glass effects stalling the TV, and the player keeps its own remote keys. Also: title-page Download button, solid player menus, smoother Android app.'
+      ? 'MovieFlix TV 2.13.0 — TV update: search now has an on-screen keyboard for the remote, every player menu (quality, subtitles, audio, speed, sleep, view) is reachable with the D-pad, new Watch History screen with Resume/Remove/Clear, and a single smooth remote navigator. Phone/website also get Watch History.'
+      : 'MovieFlix 2.13.0 — TV update: search now has an on-screen keyboard for the remote, every player menu (quality, subtitles, audio, speed, sleep, view) is reachable with the D-pad, new Watch History screen with Resume/Remove/Clear, and a single smooth remote navigator. Phone/website also get Watch History.'
   });
 });
 
