@@ -148,7 +148,7 @@ function DownloadProgress({ record }) {
   );
 }
 
-export default function DownloadsView({ items = [], catalogItems = [], onBack = null, onBrowse = null }) {
+export default function DownloadsView({ items = [], catalogItems = [], initialItem = null, onInitialSeeded = null, onBack = null, onBrowse = null }) {
   const snapshot = useSyncExternalStore(subscribeOffline, getOfflineSnapshot, getOfflineSnapshot);
   const downloads = snapshot.downloads;
   const summary = snapshot.summary;
@@ -170,6 +170,24 @@ export default function DownloadsView({ items = [], catalogItems = [], onBack = 
   const [playerError, setPlayerError] = useState('');
   const probeSeq = useRef(0);
   const noticeTimer = useRef(null);
+
+  // Title-page entry (owner 2026-12-15): open the download confirmation sheet
+  // immediately for the title the user tapped "Download" on. Seeded once per
+  // id so closing the sheet does not reopen it; the parent clears the target.
+  const seededItemRef = useRef('');
+  useEffect(() => {
+    if (!initialItem) return;
+    const id = String(initialItem.id || initialItem.subjectId || '');
+    if (!id || seededItemRef.current === id) return;
+    seededItemRef.current = id;
+    setProbe(null);
+    setSheetError('');
+    setAudioIndex(null);
+    setQuality(DEFAULT_OFFLINE_QUALITY);
+    setCandidate(initialItem);
+    setPickerOpen(true);
+    if (typeof onInitialSeeded === 'function') onInitialSeeded();
+  }, [initialItem, onInitialSeeded]);
 
   // Load persisted state once; the engine is idempotent and shared with the
   // player hook, so this is cheap even if the view is reopened.

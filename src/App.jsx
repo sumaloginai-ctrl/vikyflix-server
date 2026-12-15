@@ -495,6 +495,9 @@ export default function App() {
   const [cwSyncTick, setCwSyncTick] = useState(0);
   // Offline Downloads screen (on-demand bundle; state/queue live in src/offline).
   const [isDownloadsOpen, setIsDownloadsOpen] = useState(false);
+  // Title-page Download action (owner 2026-12-15): when set, the Downloads
+  // view opens its confirmation sheet pre-filled with this title.
+  const [downloadTarget, setDownloadTarget] = useState(null);
   const [selectedMovieForDetails, setSelectedMovieForDetails] = useState(null);
   const [selectedSeriesForDetails, setSelectedSeriesForDetails] = useState(null);
   const [activePlayingMovie, setActivePlayingMovie] = useState(null);
@@ -556,7 +559,7 @@ export default function App() {
     // A sheet inside the Downloads view (picker / offline player) closes first;
     // only a bare Downloads screen closes itself here.
     if (consumeBack()) return true;          // a drilled-in view (e.g. a See All grid)
-    if (isDownloadsOpen) { setIsDownloadsOpen(false); return true; }
+    if (isDownloadsOpen) { setIsDownloadsOpen(false); setDownloadTarget(null); return true; }
     if (activeTab !== 'home') { setActiveTab('home'); return true; }
     return false;
   }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, isDownloadsOpen, activeTab]);
@@ -1774,12 +1777,16 @@ function _isExcludedItemImpl(t) {
             <DownloadsView
               items={watchlistMovies}
               catalogItems={allCatalogMovies}
+              initialItem={downloadTarget}
+              onInitialSeeded={() => setDownloadTarget(null)}
               onBack={() => {
                 setIsDownloadsOpen(false);
+                setDownloadTarget(null);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onBrowse={() => {
                 setIsDownloadsOpen(false);
+                setDownloadTarget(null);
                 setActiveTab('home');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
@@ -1819,6 +1826,11 @@ function _isExcludedItemImpl(t) {
             onPlay={handlePlayAnyMedia}
             isWatchlist={watchlist.includes(selectedMovieForDetails.id)}
             onToggleWatchlist={toggleWatchlist}
+            onDownload={(item) => {
+              setDownloadTarget(item || selectedMovieForDetails);
+              setIsDownloadsOpen(true);
+              window.scrollTo({ top: 0, behavior: 'instant' });
+            }}
             allMovies={allCatalogMovies}
             onSelectMovie={(m) => {
               setSelectedMovieForDetails(m);
@@ -2299,7 +2311,7 @@ function _isExcludedItemImpl(t) {
                   <button
                     type="button"
                     className="vf-btn ghost"
-                    onClick={() => setIsDownloadsOpen(true)}
+                    onClick={() => { setDownloadTarget(null); setIsDownloadsOpen(true); }}
                     aria-label="Open downloads"
                     title="Downloads"
                     style={{ marginLeft: '8px', width: '44px', padding: 0, flexShrink: 0 }}

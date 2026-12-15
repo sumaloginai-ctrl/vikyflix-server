@@ -12,7 +12,8 @@ import {
   Tv,
   ArrowLeft,
   Sparkles,
-  Volume2
+  Volume2,
+  Download
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
@@ -33,6 +34,7 @@ export default function MovieDetailsView({
   onPlay,
   isWatchlist = false,
   onToggleWatchlist,
+  onDownload = null,
   allMovies = [],
   onSelectMovie,
   resumePercent = null
@@ -246,6 +248,27 @@ export default function MovieDetailsView({
                 >
                   {saved ? <Check size={18} /> : <Plus size={18} />}
                   <span>{saved ? 'In My List' : 'Add to List'}</span>
+                </button>
+              )}
+
+              {/* Owner request 2026-12-15: the download action belongs ON the
+                  title page (it previously lived only in My List > Downloads >
+                  "Add a download"). Opens the offline picker pre-filled with
+                  this title + the selected audio edition. */}
+              {onDownload && (
+                <button
+                  type="button"
+                  className="det-watchlist-ghost-btn det-download-ghost-btn"
+                  onClick={() => onDownload({
+                    ...movie,
+                    preferredAudioSubjectId: audioVersions[selectedAudioVersion]?.subjectId ?? null,
+                    audioLanguage: audioVersions[selectedAudioVersion]?.language ?? null
+                  })}
+                  aria-label={`Download ${cleanTitle} for offline viewing`}
+                  title="Download for offline viewing"
+                >
+                  <Download size={18} />
+                  <span>Download</span>
                 </button>
               )}
             </div>
