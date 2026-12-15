@@ -199,6 +199,28 @@ export function useTvNavigation() {
         activateTv();
       }
 
+      // Remote Back (LG webOS 461, Samsung Tizen 10009, GoBack/BrowserBack):
+      // outside the player it must behave like the remote's Back — never leave
+      // the app. The player owns its own Back handler.
+      const isRemoteBack = e.key === 'GoBack' || e.key === 'BrowserBack' || e.keyCode === 461 || e.keyCode === 10009;
+      if (isRemoteBack) {
+        if (document.querySelector('.pro-player-root')) return; // player handles Back
+        e.preventDefault();
+        if (document.querySelector('.sr-panel')) {
+          try { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (err) {}
+          return;
+        }
+        const depth = window.history.state && typeof window.history.state.mfNav === 'number'
+          ? window.history.state.mfNav : 0;
+        if (depth > 0) {
+          try { window.history.back(); } catch (err) {}
+        } else {
+          // No nav depth: give stateful modals (menus, sheets) a chance to close.
+          try { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (err) {}
+        }
+        return;
+      }
+
       // The video player owns the remote keys while it is open: Left/Right
       // seek, Up/Down volume, Enter/Space play-pause, Escape/remote-Back close.
       // Spatial navigation must not move focus and fight for the same press.

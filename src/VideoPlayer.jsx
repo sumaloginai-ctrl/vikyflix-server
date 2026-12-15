@@ -878,12 +878,22 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   // re-arms the timer).
   const armControlsTimeout = useCallback(() => {
     if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
-    controlsTimeoutRef.current = setTimeout(() => {
-      if (isPlayingRef.current && !showModalRef.current && !menusOpenRef.current) {
+    const tick = () => {
+      const ae = document.activeElement;
+      const pr = containerRef.current;
+      // TV remote focus: while the D-pad focus sits on a player control, the
+      // chrome must never auto-hide underneath it (invisible focus ring).
+      const focusOnControl = !!(ae && pr && pr.contains(ae) && ae.closest && ae.closest('button:not([disabled]), [role="button"], .menu-option'));
+      if (focusOnControl || showModalRef.current || menusOpenRef.current) {
+        controlsTimeoutRef.current = setTimeout(tick, 1000);
+        return;
+      }
+      if (isPlayingRef.current) {
         setShowControls(false);
         closeAllMenus();
       }
-    }, 3500);
+    };
+    controlsTimeoutRef.current = setTimeout(tick, 3500);
   }, [closeAllMenus]);
 
   const triggerShowControls = useCallback(() => {
