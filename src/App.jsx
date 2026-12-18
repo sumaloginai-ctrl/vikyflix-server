@@ -58,7 +58,7 @@ import { useTvNavigation, IS_TV } from './tv';
 // TV perf (ERR-37 follow-up, owner report 2026-12-16 "very slow in the TV +
 // alignment issue"): a TV chip cannot build 282 shelf cards or parse a
 // 6000-title catalog smoothly. On TV each home shelf is capped at 12 cards,
-// only the first 6 genre shelves render, and the catalog request is 3000
+// only the first 3 genre shelves render, and the catalog request is 3000
 // titles. The rows also no longer reserve wrong intrinsic heights (CSS below).
 const TV_SHELF_CAP = 12;
 const shelfCap = (n) => (IS_TV ? Math.min(n, TV_SHELF_CAP) : n);
@@ -1704,7 +1704,7 @@ function _isExcludedItemImpl(t) {
   const homeGenreShelves = useMemo(() => {
     const shelves = [];
     for (const g of GENRE_RULES) {
-      if (IS_TV && shelves.length >= 6) break;
+      if (IS_TV && shelves.length >= 3) break;
       const items = unifiedCatalog
         .filter(m => (m._primaryGenre || pickPrimaryGenre(m._genres || [])) === g.id && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
         .sort((a, b) => {

@@ -100,3 +100,70 @@ html.tv-mode .detail-page::before,
 html.tv-mode .det-page::before {
   filter: none !important;
 }
+
+/* ============================================================================
+   TV-LITE rendering (owner report 2026-12-16: target native app feels smooth,
+   our WebView TV app struggles). The competitor APK is native Compose /
+   RecyclerView + Glide + MediaPlayer — we cannot switch the UI stack tonight,
+   so this profile removes the WebView paint costs that make a TV chip sweat:
+     - shelf rows render only when near the viewport (content-visibility on the
+       ROW, not on each card) and rows share one exact height so no jump;
+     - box-shadows, text-shadows, transitions and decorative animations are
+       off while browsing (focus ring restored explicitly below);
+     - hero/detail images paint without compositor filters.
+   Desktop/phone (non-TV) keep everything.
+   ========================================================================== */
+@media (min-width: 1024px) {
+  html.tv-mode .cine-platform-root .home-shelf {
+    min-height: 396px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 396px;
+  }
+}
+@media (max-width: 1023px) {
+  html.tv-mode .cine-platform-root .home-shelf {
+    min-height: 380px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 380px;
+  }
+}
+
+html.tv-mode .home-shelf,
+html.tv-mode .home-shelf *,
+html.tv-mode .home-shelf *::before,
+html.tv-mode .home-shelf *::after,
+html.tv-mode .home-hero,
+html.tv-mode .home-hero *,
+html.tv-mode .home-hero *::before,
+html.tv-mode .home-hero *::after,
+html.tv-mode .det-page *,
+html.tv-mode .det-page *::before,
+html.tv-mode .det-page *::after,
+html.tv-mode .hist-page *,
+html.tv-mode .hist-page *::before,
+html.tv-mode .hist-page *::after,
+html.tv-mode .all-movies-view *,
+html.tv-mode .all-movies-view *::before,
+html.tv-mode .all-movies-view *::after {
+  transition: none !important;
+  animation: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+/* Restore the red focus ring for the card types whose ring is a box-shadow. */
+html.tv-mode .cine-platform-root .cine-card:focus,
+html.tv-mode .cine-platform-root .series-card:focus,
+html.tv-mode .cine-platform-root .moviebox-card:focus,
+html.tv-mode .cine-platform-root .continue-card:focus,
+html.tv-mode .cine-platform-root .movie-list-item:focus,
+html.tv-mode .cine-platform-root .top10-poster-card:focus {
+  box-shadow: 0 0 0 4px #e50914 !important;
+}
+
+/* Hero / detail art: drop the compositor filters (brightness/contrast). */
+html.tv-mode .home-hero__img,
+html.tv-mode .det-hero-art img,
+html.tv-mode .det-hero-backdrop img {
+  filter: none !important;
+}
