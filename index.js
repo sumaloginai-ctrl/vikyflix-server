@@ -307,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 120,
-    versionName: '2.13.2',
+    versionCode: 121,
+    versionName: '2.13.3',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.13.2 — TV speed + alignment fix: shelves no longer jump as you scroll (rows kept their wrong height before), the TV home now renders 132 cards instead of 282 from a 3000-title catalog (was 6000), and the first 6 genre shelves only. Smoother remote scrolling on TV.'
-      : 'MovieFlix 2.13.2 — TV speed + alignment fix: shelves no longer jump as you scroll (rows kept their wrong height before), the TV home now renders 132 cards instead of 282 from a 3000-title catalog (was 6000), and the first 6 genre shelves only. Smoother remote scrolling on TV.'
+      ? 'MovieFlix TV 2.13.3 — TV speed pass: the home screen now renders fewer cards (96 vs 282), virtualizes shelves so only visible rows paint, keeps every row the same height (no jumping), and removes shadows/animations/filters while browsing. Made after comparing with the native MovieBoxTV app.'
+      : 'MovieFlix 2.13.3 — TV speed pass: the home screen now renders fewer cards (96 vs 282), virtualizes shelves so only visible rows paint, keeps every row the same height (no jumping), and removes shadows/animations/filters while browsing. Made after comparing with the native MovieBoxTV app.'
   });
 });
 
