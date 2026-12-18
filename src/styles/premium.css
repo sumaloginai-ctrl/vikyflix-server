@@ -207,17 +207,26 @@ h1, h2, h3, h4, h5,
 }
 .home-hero__eyebrow-tag {
   /* Plain gold, not gradient-clipped text: background-clip:text renders as
-     dark or invisible text on engines that lack it (older TV browsers). */
-  color: var(--pm-gold) !important;
-  -webkit-text-fill-color: var(--pm-gold) !important;
-  background: none !important;
+     dark or invisible text on engines that lack it (older TV browsers).
+     UI watch 2026-12-18: the gold label sat straight on a bright hero photo
+     (3.4:1 for 12px text). A dark translucent pill pins its contrast to the
+     text/background pair on ANY spotlight backdrop, in both themes. */
+  color: #f6c453 !important;
+  -webkit-text-fill-color: #f6c453 !important;
+  background: rgba(6, 7, 12, 0.78) !important;
   -webkit-background-clip: border-box !important;
   background-clip: border-box !important;
+  padding: 5px 12px 5px 10px !important;
+  border-radius: 999px !important;
   font-family: var(--pm-font-body) !important;
   font-weight: 800 !important;
   letter-spacing: 0.22em !important;
   text-transform: uppercase;
   font-size: 0.72rem !important;
+}
+.home-hero__eyebrow-tag::before {
+  background: #f6c453 !important;
+  opacity: 0.85 !important;
 }
 .home-hero__rating {
   background: rgba(0, 0, 0, 0.42) !important;
