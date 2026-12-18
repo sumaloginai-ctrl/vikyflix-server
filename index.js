@@ -307,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 121,
-    versionName: '2.13.3',
+    versionCode: 122,
+    versionName: '2.13.4',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.13.3 — TV speed pass: the home screen now renders fewer cards (96 vs 282), virtualizes shelves so only visible rows paint, keeps every row the same height (no jumping), and removes shadows/animations/filters while browsing. Made after comparing with the native MovieBoxTV app.'
-      : 'MovieFlix 2.13.3 — TV speed pass: the home screen now renders fewer cards (96 vs 282), virtualizes shelves so only visible rows paint, keeps every row the same height (no jumping), and removes shadows/animations/filters while browsing. Made after comparing with the native MovieBoxTV app.'
+      ? 'MovieFlix TV 2.13.4 — Readability fix: the Spotlight label in the home hero now sits on a dark pill so it stays readable on bright backdrops (found by the UI contrast watch).'
+      : 'MovieFlix 2.13.4 — Readability fix: the Spotlight label in the home hero now sits on a dark pill so it stays readable on bright backdrops (found by the UI contrast watch).'
   });
 });
 
