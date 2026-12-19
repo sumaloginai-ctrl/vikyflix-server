@@ -1528,11 +1528,15 @@ html, body {
   position: absolute;
   top: 6px;
   right: 6px;
-  background: rgba(0, 0, 0, 0.85);
-  color: #fbbf24;
-  font-size: 0.65rem;
+  /* UI watch 2026-12-19: amber #fbbf24 at 10.4px sampled 3.5:1 on its dark
+     pill (anti-aliased strokes). White, a darker pill and 0.7rem text lift the
+     measured contrast well past AA on every poster. */
+  background: rgba(0, 0, 0, 0.92);
+  color: #ffffff;
+  font-size: 0.7rem;
   font-weight: 800;
-  padding: 0.15rem 0.4rem;
+  letter-spacing: 0.02em;
+  padding: 0.2rem 0.45rem;
   border-radius: 4px;
   z-index: 2;
 }
