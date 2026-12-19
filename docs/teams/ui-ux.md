@@ -6,7 +6,7 @@
 > to this team. Extends `AGENTS.md` and `Skills/teams.md` §"Team UI/UX" — it
 > never overrides them.
 >
-> Last updated: **2026-12-11 ~00:40 IST**, baseline captured on the shipped
+> Last updated: **2026-12-19 10:35 IST** (UI watch 12-18 + 12-19 runs appended to §3; D7 added); baseline first captured 2026-12-11 on the shipped
 > **2.11.0 / versionCode 106** build (miniplayer + portrait playback, dist
 > built 2026-12-11 00:13 IST, apk sha `a76c08da…`, live and verified per CH-6).
 
@@ -152,11 +152,30 @@ All six audit configs: 0 spills, 0 truncated headings, 0 small targets, 0 broken
 - flows mobile 28/28 - player-visual 28/28 - compat PASS
 - NOTE: the 2026-12-14 cycles found the site itself 404 (ERR-33) and a P0 render crash from an interrupted edit (ERR-34); both fixed, and the watch now probes the served homepage (drain SITE= line).
 
+### UI WATCH run 2026-12-18 20:10 IST (build 2.13.3 / 121)
+
+- desktop dark **1/800**, desktop light **1/793**, tv dark **1/1099**, tv light **1/1095** below AA; mobile dark 0/383, mobile light 0/381 — all four = **3.4:1 12px "Spotlight"** (`home-hero__eyebrow-tag`, gold text straight on a bright hero backdrop).
+- **CH-37** fixed it: dark pill behind the label (`#f6c453` on `rgba(6,7,12,.78)`, rounded/padded). After: desktop dark 0/797, desktop light 0/790, tv dark 0/1096, tv light 0/1092, mobile dark 0/383 — 0 spills/tiny/broken/console errors; flows mobile 28/28.
+- fps probe PASS; perf mobile: first shelf 3357ms, full catalog 13975ms, CLS 0.703, TBT 2509ms — measured while the audit matrix was running (ERR-22); re-checked next cycle.
+
+### UI WATCH run 2026-12-19 09:45 IST (build 2.13.4 / 122)
+
+- desktop dark 0/803 · desktop light 0/811 · mobile dark 0/386 · tv dark 0/1117 · tv light 0/1113 — all clean.
+- **mobile light 1/386 (FINDING)**: 3.5:1 10px **"TOP #2"** in `top10-pill-rank` (amber `#fbbf24` on `rgba(0,0,0,.85)`; anti-aliased 10px strokes sample at 3.5:1 although the formula ratio is ~6:1) — Top 10 rank pill, data-dependent surface (appears when the shelf is in the audited screens).
+- **CH-38** fixed it: `.top10-pill-rank` (existing App.css rule) → white text, `rgba(0,0,0,.92)` pill, 0.7rem, slightly more padding. After: mobile light **0/386**, mobile dark 0/386.
+- fps probe: **PASS** — rAF median 59.9fps, p95 16.7ms, missed 0%, video dropped 0%.
+- perf mobile dark: FCP 484ms · hero/first shelf 918ms · full catalog 8994ms · LCP 9052ms · **CLS 0.004** · TBT 2497ms — back inside the 2026-12-12 baseline range (the CLS 0.70 reading occurs on slow-boot runs only; a 26 s probe attributes the remaining shift, ~0.025, to the hero carousel swapping to a title with a taller body at ~24.5 s — open debt below).
+- Note: the queued 2026-12-16/17 watches were not run; 12-18 and 12-19 are recorded here.
+
 ## 4. Open UI debt (evidence-based)
 
 Ranked by user impact inside each item's priority. Every item names its file
 evidence. None of these is a regression found by tonight's baselines (both
 clean) — they are risks and coverage gaps around tonight's ship.
+
+### D7. Hero carousel rotation shifts the hero body (P3, CLS)
+
+A 26 s mobile probe (360x800) attributes a 0.0213 layout shift at ~24.5 s to `home-hero__body` moving y302->y271 and growing h177->h208 when the carousel advances to a title with a taller title/synopsis block. Total CLS over 26 s = 0.025 (the boot itself is 0.002-0.004). Mitigation: reserve the hero body height (min-height for the tallest title state) or crossfade without height change. Not a watch regression — recorded 2026-12-19 (CH-37-era build).
 
 ### D1. Three stacked CSS layers — every edit must name its layer (P3, process; blocks the next visual fix)
 
