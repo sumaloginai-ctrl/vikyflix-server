@@ -167,6 +167,12 @@ All six audit configs: 0 spills, 0 truncated headings, 0 small targets, 0 broken
 - perf mobile dark: FCP 484ms · hero/first shelf 918ms · full catalog 8994ms · LCP 9052ms · **CLS 0.004** · TBT 2497ms — back inside the 2026-12-12 baseline range (the CLS 0.70 reading occurs on slow-boot runs only; a 26 s probe attributes the remaining shift, ~0.025, to the hero carousel swapping to a title with a taller body at ~24.5 s — open debt below).
 - Note: the queued 2026-12-16/17 watches were not run; 12-18 and 12-19 are recorded here.
 
+### UI WATCH run 2026-12-20 09:45 IST (build 2.13.5 / 123) - clean
+
+- all six clean: desktop dark 0/785 · desktop light 0/775 · mobile dark 0/380 · mobile light 0/380 · tv dark 0/1099 · tv light 0/1095 below AA; 0 spills / 0 tiny / 0 broken / 0 console / 0 failed requests.
+- fps probe: **PASS** — rAF median 59.9fps, p95 16.8ms, missed 0.2%, video dropped 0%.
+- perf mobile dark: FCP 156ms · hero/first shelf 694ms · full catalog 4296ms · LCP 8832ms · CLS 0.011 · TBT 2795ms — within the 2026-12-12 baseline.
+- CH-38 verified: mobile light stays 0/380 (TOP 10 rank pill fix holds). No findings, no ship.
 ## 4. Open UI debt (evidence-based)
 
 Ranked by user impact inside each item's priority. Every item names its file
