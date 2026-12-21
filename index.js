@@ -307,16 +307,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 123,
-    versionName: '2.13.5',
+    versionCode: 124,
+    versionName: '2.13.6',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.13.5 — Readability fix: the TOP 10 rank badge on posters is now white on a darker pill so it stays readable on bright artwork (found by the UI contrast watch).'
-      : 'MovieFlix 2.13.5 — Readability fix: the TOP 10 rank badge on posters is now white on a darker pill so it stays readable on bright artwork (found by the UI contrast watch).'
+      ? 'MovieFlix TV 2.13.6 — Fix: long spotlight titles on phones (e.g. The Hunger Games: Sunrise on the Reaping) no longer get cut off — the hero title can use a third line.'
+      : 'MovieFlix 2.13.6 — Fix: long spotlight titles on phones (e.g. The Hunger Games: Sunrise on the Reaping) no longer get cut off — the hero title can use a third line.'
   });
 });
 
