@@ -1181,7 +1181,7 @@ html.vf-search-open .cine-main-viewport { visibility: hidden; }
   .home-hero__body { padding-bottom: 18px !important; }
   /* Phones keep the base sheet's 2px gap under the title (see the descender
      padding on .home-hero__title). */
-  .home-hero__title { font-size: clamp(1.9rem, 8.4vw, 2.6rem) !important; margin-bottom: calc(2px - 0.1em) !important; }
+  .home-hero__title { font-size: clamp(1.9rem, 8.4vw, 2.6rem) !important; margin-bottom: calc(2px - 0.1em) !important; -webkit-line-clamp: 3 !important; }
   .home-shelf { margin: 1.35rem 0 0.15rem; }
   .home-shelf__head { margin-bottom: 2px; }
   .home-shelf__title { font-size: 1.12rem !important; }
