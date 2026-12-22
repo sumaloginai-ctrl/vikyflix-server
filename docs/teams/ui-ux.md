@@ -179,6 +179,12 @@ All six audit configs: 0 spills, 0 truncated headings, 0 small targets, 0 broken
 - **mobile dark 1 truncated heading · mobile light 1 truncated heading (FINDING)**: `Y:The Hunger Games: Sunrise on the R` — the rotating hero title clamped to 2 lines at 30.4px on 360px phones (scrollHeight 96 vs clientHeight 65, "Reaping" cut). Data-dependent (spotlight rotation); desktop fits it in 2 lines, TV hero does not auto-rotate.
 - **CH-39** fixed it: mobile (`<=768px`) `.home-hero__title` gets `-webkit-line-clamp: 3`. After a 3-line title needs 96px, the hero body shifts up 31px, hero height stays 480 and the action buttons stay at y393 (measured). Mobile light/dark **0 truncated, 0/380 below AA**.
 - perf mobile dark: FCP 236ms · hero/first shelf 632ms · full catalog 8718ms · LCP 8772ms · CLS 0.017 · TBT 2540ms — within baseline. fps probe **PASS** (rAF 59.9fps, missed 0.3%, video dropped 0%).
+### UI WATCH run 2026-12-22 09:45 IST (build 2.13.6 / 124) - clean
+
+- all six clean: desktop dark 0/785 · desktop light 0/775 · mobile dark 0/380 · mobile light 0/380 · tv dark 0/1094 · tv light 0/1090 below AA; 0 spills / 0 truncated / 0 tiny / 0 broken / 0 console / 0 failed.
+- fps probe: **PASS** — rAF median 59.9fps, p95 16.7ms, missed 0%, video dropped 0%.
+- perf mobile dark: FCP 212ms · hero/first shelf 579ms · full catalog 8662ms · LCP 8720ms · CLS 0.038 · TBT 2534ms — within baseline.
+- CH-39 verified: mobile dark/light 0 truncated (long hero title now fits 3 lines). No findings, no ship.
 ## 4. Open UI debt (evidence-based)
 
 Ranked by user impact inside each item's priority. Every item names its file
