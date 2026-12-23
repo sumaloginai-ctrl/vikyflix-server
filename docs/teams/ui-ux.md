@@ -185,6 +185,12 @@ All six audit configs: 0 spills, 0 truncated headings, 0 small targets, 0 broken
 - fps probe: **PASS** — rAF median 59.9fps, p95 16.7ms, missed 0%, video dropped 0%.
 - perf mobile dark: FCP 212ms · hero/first shelf 579ms · full catalog 8662ms · LCP 8720ms · CLS 0.038 · TBT 2534ms — within baseline.
 - CH-39 verified: mobile dark/light 0 truncated (long hero title now fits 3 lines). No findings, no ship.
+### UI WATCH run 2026-12-23 09:45 IST (build 2.13.6 / 124) - clean
+
+- all six clean: desktop dark 0/797 · desktop light 0/787 · mobile dark 0/388 · mobile light 0/387 · tv dark 0/1111 · tv light 0/1107 below AA; 0 spills / 0 truncated / 0 tiny / 0 broken / 0 console / 0 failed.
+- fps probe: **PASS** — rAF median 59.9fps, p95 16.7ms, missed 0.2%, video dropped 0.1%.
+- perf mobile dark: FCP 224ms · hero/first shelf 711ms · full catalog 9187ms · CLS 0.003 · TBT 2705ms · **LCP 14788ms (rerun 12180ms)**. LCP is elevated vs the 8.7s baseline for both runs today: traced to the hero carousel — each slide's w=1400 poster loads when the slide becomes active (0.5s / 8.7s / 16.4s, server answers in 4-7ms, 156-740 KB) and the LCP candidate updates with a later slide. This is the known "hero poster late-ready" open question noted at the 2026-12-12 baseline; no UI finding, watch day-over-day (tracked, not dispatched).
+- CH-39 holds: mobile 0 truncated. No findings, no ship.
 ## 4. Open UI debt (evidence-based)
 
 Ranked by user impact inside each item's priority. Every item names its file
