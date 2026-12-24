@@ -81,8 +81,9 @@ function encodeCompactCatalog(payload) {
   const rows = movies.map((m) => {
     const id = String(m.id || '');
     const digits = id.startsWith('mb_') ? id.slice(3) : id;
-    const posterPath = `/api/moviebox/poster/${id}`;
-    const backdropPath = `/api/moviebox/backdrop/${id}`;
+    // .jpg suffix lets Cloudflare's default cache store thumbnails at the edge.
+    const posterPath = `/api/moviebox/poster/${id}.jpg`;
+    const backdropPath = `/api/moviebox/backdrop/${id}.jpg`;
     let flags = 0;
     const extra = {};
 
@@ -100,13 +101,20 @@ function encodeCompactCatalog(payload) {
     // qa/catalog-parity.mjs live compares the two responses of one server.
     // The first version skipped this and shipped a `detailUrl` on every row
     // that the full format drops.
-    const noPosterKey = !('poster' in m) || m.poster === m.posterUrl;
-    const noBackdropKey = !('backdrop' in m) || m.backdrop === m.backdropUrl || m.backdrop === m.posterUrl;
+    // Rows saved before the .jpg suffix existed carry the extensionless proxy
+    // path; normalise so the NO_POSTER_KEY / BACKDROP_IS_POSTER defaults match
+    // the full format's slimmed output.
+    const artPath = (value) => (typeof value === 'string'
+      && /^\/api\/moviebox\/(?:poster|backdrop)\/mb_[^./?#]+$/.test(value) ? `${value}.jpg` : value);
+    const posterValue = artPath(m.poster);
+    const backdropValue = artPath(m.backdrop);
+    const noPosterKey = !('poster' in m) || posterValue === m.posterUrl;
+    const noBackdropKey = !('backdrop' in m) || backdropValue === m.backdropUrl || backdropValue === m.posterUrl;
     if (noPosterKey) flags |= FLAG_NO_POSTER_KEY;
-    else if (m.poster !== posterPath) extra.poster = m.poster;
+    else if (posterValue !== posterPath) extra.poster = posterValue;
     if (noBackdropKey) flags |= FLAG_NO_BACKDROP_KEY;
-    else if (m.backdrop === posterPath) flags |= FLAG_BACKDROP_IS_POSTER;
-    else if (m.backdrop !== backdropPath) extra.backdrop = m.backdrop;
+    else if (backdropValue === posterPath) flags |= FLAG_BACKDROP_IS_POSTER;
+    else if (backdropValue !== backdropPath) extra.backdrop = backdropValue;
 
     if (m.hasResource !== true) {
       if (m.hasResource === false) flags |= FLAG_NO_RESOURCE; else extra.hasResource = m.hasResource;

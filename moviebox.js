@@ -364,8 +364,24 @@ async function siteOrigin(force = false) {
 }
 
 function clientToken() {
+  // Mirrors the web client's R2(): `<unix seconds>,<md5(reversed seconds)>`.
+  // The old `ts:md5(ts:wefeed-h5api-bff)` shape is rejected by current API.
   const ts = Math.floor(Date.now() / 1000);
-  return `${ts}:${crypto.createHash('md5').update(`${ts}:wefeed-h5api-bff`).digest('hex')}`;
+  const reversed = String(ts).split('').reverse().join('');
+  return `${ts},${crypto.createHash('md5').update(reversed).digest('hex')}`;
+}
+
+// detail and subject/play sit behind the site's VIP header gate. Its browser
+// bundle adds `x-fetc-url` with a Latin-1 NBSP; omitting it turns every look
+// into HTTP 403 "invalid request" (dead playback + dead poster healing).
+const FETC_URL_HEADER = 'h5sec\u00a0';
+function needsFetcHeader(url) {
+  try {
+    const pathname = new URL(url, 'https://h5-api.aoneroom.com').pathname;
+    return pathname === '/wefeed-h5api-bff/detail' || pathname === '/wefeed-h5api-bff/subject/play';
+  } catch (e) {
+    return false;
+  }
 }
 
 function baseHeaders(host, extra = {}) {
@@ -431,20 +447,21 @@ async function getSession(host, forceNew = false) {
 async function bffFetch(url, options = {}, host = new URL(url).origin) {
   const request = async (targetHost) => {
     const session = await getSession(targetHost);
+    const targetUrl = url.startsWith(host) ? targetHost + url.slice(host.length) : url;
     const headers = baseHeaders(targetHost, {
       // Search rejects the guest token in X-User/cookie form but accepts it as
       // a Bearer token; browse endpoints accept either. Send both shapes so
       // one session works across filter, search, detail and play.
       ...(session.token ? { 'Authorization': `Bearer ${session.token}`, 'X-User': session.xUser || session.token } : {}),
+      ...(needsFetcHeader(targetUrl) ? { 'x-fetc-url': FETC_URL_HEADER } : {}),
       ...(options.headers || {})
     });
-    const targetUrl = url.startsWith(host) ? targetHost + url.slice(host.length) : url;
     return fetch(targetUrl, {
       ...options,
       headers,
       // Hard ceiling on every upstream call: a sick mirror used to hang for
       // 30-90s, which blocked play start and catalog sync alike.
-      signal: AbortSignal.timeout(12000)
+      signal: options.signal || AbortSignal.timeout(12000)
     });
   };
 
@@ -452,6 +469,7 @@ async function bffFetch(url, options = {}, host = new URL(url).origin) {
   try {
     res = await request(host);
   } catch (e) {
+    if (e?.name === 'AbortError') throw e;
     if (host === catalogOrigin) {
       invalidateOrigin();
       const next = await siteOrigin(true);
@@ -505,9 +523,9 @@ function mapItem(it) {
       : `Watch ${it.title} online in high definition on VikyFlix MovieBox.`,
     genres: genres.length ? genres : ['Movie'],
     rating: rating || null,
-    poster: poster ? `/api/moviebox/poster/${id}` : '/favicon.svg',
+    poster: poster ? `/api/moviebox/poster/${id}.jpg` : '/favicon.svg',
     posterUrl: poster || null,
-    backdrop: backdrop ? `/api/moviebox/backdrop/${id}` : (poster ? `/api/moviebox/poster/${id}` : '/favicon.svg'),
+    backdrop: backdrop ? `/api/moviebox/backdrop/${id}.jpg` : (poster ? `/api/moviebox/poster/${id}.jpg` : '/favicon.svg'),
     backdropUrl: backdrop || poster || null,
     subjectType: parseInt(it.subjectType, 10) || 1,
     videoUrl: null,
@@ -1707,13 +1725,32 @@ async function fetchSeriesSeasons(detailPathOrSubjectId) {
 async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null, wantRes = null) {
   const __t0 = Date.now();
   const __log = (m) => console.log(`[StreamTiming] +${Date.now() - __t0}ms ${m}`);
-  __log(`start ${subjectId}`);
+  const cleanSubId = String(subjectId || '').replace(/^mb_/, '');
+  __log(`start ${cleanSubId}`);
   let isEpisode = se != null && ep != null && Number(se) > 0 && Number(ep) > 0;
-  
-  // Auto-resolve missing detailPath or series status if not specified
-  if ((!detailPath || !isEpisode) && subjectId) {
+  const resTag = ['360', '480', '720', '1080'].includes(String(wantRes)) ? String(wantRes) : null;
+  const makeCacheKey = () => `${isEpisode ? `${cleanSubId}:${se}:${ep}` : cleanSubId}${resTag ? `@${resTag}` : ''}`;
+
+  // Check stream cache FIRST — before any network calls. Previously movies
+  // always hit /detail?subjectId= because isEpisode is false, stalling every
+  // seek, range retry and quality-switch lookup by 200-1500ms.
+  const initialKey = makeCacheKey();
+  const initialCached = streamCache.get(initialKey);
+  if (initialCached && initialCached.expiresAt > Date.now()) {
+    __log(`cache hit ${initialKey}`);
+    return initialCached;
+  }
+  const initialFailedAt = streamFailAt.get(initialKey);
+  if (initialFailedAt && Date.now() - initialFailedAt < STREAM_FAIL_TTL_MS) {
+    throw new Error('This title has no playable stream (checked recently)');
+  }
+
+  // Only look up /detail when detailPath is missing (caller doesn't have the
+  // slug yet). For known titles, go straight to subject/play; if a movie id
+  // unexpectedly turns out to be a series with no resources at se=0/ep=0, we
+  // check /detail as a fallback after play returns empty.
+  if (!detailPath && cleanSubId) {
     try {
-      const cleanSubId = String(subjectId).replace(/^mb_/, '');
       const info = await bffFetch(`https://h5-api.aoneroom.com/wefeed-h5api-bff/detail?subjectId=${encodeURIComponent(cleanSubId)}`);
       if (info && info.data && info.data.subject) {
         if (!detailPath && info.data.subject.detailPath) {
@@ -1729,49 +1766,96 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
     } catch (e) { __log('detail(subjectId) FAILED: ' + e.message); }
   }
 
-  const resTag = ['360', '480', '720', '1080'].includes(String(wantRes)) ? String(wantRes) : null;
-  const cacheKey = `${isEpisode ? `${subjectId}:${se}:${ep}` : subjectId}${resTag ? `@${resTag}` : ''}`;
-  const cached = streamCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached;
-  const failedAt = streamFailAt.get(cacheKey);
-  if (failedAt && Date.now() - failedAt < STREAM_FAIL_TTL_MS) {
-    throw new Error('This title has no playable stream (checked recently)');
+  const cacheKey = makeCacheKey();
+  if (cacheKey !== initialKey) {
+    const cached = streamCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      __log(`cache hit ${cacheKey}`);
+      return cached;
+    }
+    const failedAt = streamFailAt.get(cacheKey);
+    if (failedAt && Date.now() - failedAt < STREAM_FAIL_TTL_MS) {
+      throw new Error('This title has no playable stream (checked recently)');
+    }
   }
   if (!detailPath) {
     streamFailAt.set(cacheKey, Date.now());
     throw new Error('No detail path for this title');
   }
 
-  try {
-    await bffFetch(`https://h5-api.aoneroom.com/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`);
-    __log('detail(detailPath) warm done');
-  } catch (e) { __log('detail(detailPath) warm FAILED: ' + e.message); }
+  const playHosts = [PLAY_HOST, 'https://moviebox.ac', 'https://moviebox.ph', 'https://hifimove.io'];
 
-  const playHosts = [PLAY_HOST, 'https://hifimove.io', 'https://moviebox.ph', 'https://moviebox.ac'];
-  // Race every play host concurrently. The old sequential loop could stall
-  // 12s per dead host (up to ~48s) before a healthy one answered — the main
-  // reason play start felt slow. Concurrent racing bounds the wall time at
-  // the single slowest host (~12s) and typically resolves in 1-3s.
-  const attempts = await Promise.allSettled(playHosts.map(async (host) => {
-    const playUrl = `${host}/wefeed-h5api-bff/subject/play` +
-      `?subjectId=${encodeURIComponent(subjectId)}&se=${isEpisode ? se : 0}&ep=${isEpisode ? ep : 0}` +
-      `&detailPath=${encodeURIComponent(detailPath)}` +
-      `&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`;
-    const referer = isEpisode
-      ? `${host}/spa/videoPlayPage/series/${detailPath}?id=${subjectId}&se=${se}&ep=${ep}`
-      : `${host}/spa/videoPlayPage/movies/${detailPath}?id=${subjectId}`;
-    return { host, body: await bffFetch(playUrl, { headers: { Referer: referer } }, host) };
-  }));
-  const good = attempts
-    .filter(r => r.status === 'fulfilled' && r.value && r.value.body)
-    .map(r => r.value);
-  __log('play hosts raced, good=' + good.length);
-  const withStreams = good.find(g => g.body?.data?.streams?.length);
-  let body = withStreams ? withStreams.body : (good[0] ? good[0].body : null);
+  const racePlayHosts = async (useSe, useEp, episodeMode) => {
+    const controllers = playHosts.map(() => new AbortController());
+    const timers = controllers.map((c) => setTimeout(() => { try { c.abort(); } catch {} }, 12000));
+    const attempts = playHosts.map(async (host, idx) => {
+      const playUrl = `${host}/wefeed-h5api-bff/subject/play` +
+        `?subjectId=${encodeURIComponent(cleanSubId)}&se=${episodeMode ? useSe : 0}&ep=${episodeMode ? useEp : 0}` +
+        `&detailPath=${encodeURIComponent(detailPath)}` +
+        `&streamSignType=1&supportCodecs%5Bh264%5D=1`;
+      const referer = episodeMode
+        ? `${host}/spa/videoPlayPage/series/${detailPath}?id=${cleanSubId}&se=${useSe}&ep=${useEp}`
+        : `${host}/spa/videoPlayPage/movies/${detailPath}?id=${cleanSubId}`;
+      try {
+        const body = await bffFetch(playUrl, { headers: { Referer: referer }, signal: controllers[idx].signal }, host);
+        if (body?.data?.streams?.length) {
+          return { host, body, idx };
+        }
+        throw Object.assign(new Error(body?.data?.vipLocked ? 'Stream is VIP locked' : 'No stream resource for this title'), {
+          _emptyBody: body,
+          _noResource: true
+        });
+      } finally {
+        clearTimeout(timers[idx]);
+      }
+    });
+
+    try {
+      // Return as soon as the FASTEST healthy mirror delivers playable streams
+      // instead of waiting for the slowest mirror (which previously stalled play
+      // start by 1-10s per movie). Abort the slower mirrors right away.
+      const winner = await Promise.any(attempts);
+      controllers.forEach((c, i) => {
+        clearTimeout(timers[i]);
+        if (i !== winner.idx) { try { c.abort(); } catch {} }
+      });
+      __log(`play winner=${winner.host} streams=${winner.body.data.streams.length}`);
+      return { body: winner.body, error: null };
+    } catch (aggErr) {
+      timers.forEach(t => clearTimeout(t));
+      const errors = Array.isArray(aggErr?.errors) ? aggErr.errors : [aggErr];
+      const withBody = errors.find(e => e && e._emptyBody);
+      __log(`play hosts failed (${errors.length})`);
+      if (withBody) return { body: withBody._emptyBody, error: null };
+      return { body: null, error: errors[0] || new Error('Stream request failed') };
+    }
+  };
+
+  let { body, error: playError } = await racePlayHosts(se, ep, isEpisode);
+
+  // If a movie returned no resource when called without se/ep, verify once
+  // against /detail whether it is actually a series and retry S1E1.
+  if (!isEpisode && (!body?.data?.streams?.length)) {
+    try {
+      const info = await bffFetch(`https://h5-api.aoneroom.com/wefeed-h5api-bff/detail?subjectId=${encodeURIComponent(cleanSubId)}`);
+      if (info?.data?.subject?.subjectType === 2) {
+        const seasons = Array.isArray(info?.data?.resource?.seasons)
+          ? info.data.resource.seasons.filter(s => s && s.maxEp > 0)
+          : [];
+        se = seasons.length ? seasons[0].se : 1;
+        ep = 1;
+        isEpisode = true;
+        __log(`detected series fallback -> S${se}E${ep}`);
+        const retry = await racePlayHosts(se, ep, true);
+        body = retry.body;
+        playError = retry.error;
+      }
+    } catch (e) { __log('series check FAILED: ' + e.message); }
+  }
+
   if (!body) {
     streamFailAt.set(cacheKey, Date.now());
-    const rejected = attempts.find(r => r.status === 'rejected');
-    throw (rejected && rejected.reason) || new Error('Stream request failed');
+    throw playError || new Error('Stream request failed');
   }
   const data = body && body.data;
   const streams = (data && data.streams) || [];
@@ -1810,6 +1894,7 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
     expiresAt: Date.now() + STREAM_CACHE_TTL_MS
   };
   streamCache.set(cacheKey, entry);
+  if (makeCacheKey() !== cacheKey) streamCache.set(makeCacheKey(), entry);
   return entry;
 }
 

@@ -4,12 +4,15 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const net = require('net');
+const http = require('http');
+const https = require('https');
+const dns = require('dns').promises;
 const { Readable } = require('stream');
 require('dotenv').config();
 
 const { pruneCache } = require('./transcoder');
 const { searchOnlineSubtitles, downloadAndConvertSubtitle, srtToVtt, isPrivateHost, writeSubtitleFile } = require('./subtitles');
-const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta } = require('./moviebox');
+const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta, bffFetch } = require('./moviebox');
 const telemetry = require('./telemetry');
 const activity = require('./activity');
 const push = require('./push');
@@ -211,34 +214,98 @@ const cwSyncRouter = require('./cw-sync');
 app.use('/api', cwSyncRouter); // GET/PUT /api/cw/:code
 
 // High-speed local poster cache delivery with immutable 1-year browser cache
-// --- Poster variant queue (bounded concurrency, async) ---
+// --- Poster variant queue (bounded concurrency) ---
+// Jobs are deduped per output file and tracked as promises: first-time poster
+// requests wait briefly for the resize (up to POSTER_VARIANT_WAIT_MS) so the
+// response is the small thumbnail, not the 400 KB original. Warmer callers
+// fire and forget.
 const posterVariantQueue = [];
 let posterVariantRunning = 0;
-const POSTER_VARIANT_MAX = 2;
+const POSTER_VARIANT_MAX = 4;
+const POSTER_VARIANT_WAIT_MS = 4000;
+const posterVariantJobs = new Map(); // outFile -> Promise<boolean>
+
+async function posterVariantReady(outFile) {
+  try {
+    const st = await fs.promises.stat(outFile);
+    return st.size >= 1024;
+  } catch (e) {
+    return false;
+  }
+}
+
+function ensurePosterVariant(srcFile, outFile, width, waitMs = 0) {
+  let job = posterVariantJobs.get(outFile);
+  if (!job) {
+    job = (async () => {
+      if (await posterVariantReady(outFile)) return true;
+      // A 0-byte or truncated variant is a dead download: drop it and rebuild.
+      await fs.promises.unlink(outFile).catch(() => {});
+      return new Promise((resolve) => {
+        posterVariantQueue.push({ srcFile, outFile, width, resolve });
+        drainPosterVariants();
+      });
+    })().catch(() => false).finally(() => posterVariantJobs.delete(outFile));
+    posterVariantJobs.set(outFile, job);
+  }
+  if (!waitMs) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(async () => finish(await posterVariantReady(outFile)), waitMs);
+    job.then((ok) => finish(Boolean(ok)), () => finish(false));
+  });
+}
 
 function queuePosterVariant(srcFile, outFile, width) {
-  if (posterVariantQueue.some(j => j.outFile === outFile)) return;
-  posterVariantQueue.push({ srcFile, outFile, width });
-  drainPosterVariants();
+  ensurePosterVariant(srcFile, outFile, width, 0).catch(() => {});
 }
 
 function drainPosterVariants() {
   while (posterVariantRunning < POSTER_VARIANT_MAX && posterVariantQueue.length) {
     const job = posterVariantQueue.shift();
-    // fs-sync-scan: ok — at most 120 queued jobs per warmer cycle, each already checked against the folder listing
-    if (fs.existsSync(job.outFile)) continue;
     posterVariantRunning++;
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      posterVariantRunning--;
+      job.resolve(Boolean(ok));
+      drainPosterVariants();
+    };
+    // Keep a .jpg extension on the temp name: ffmpeg picks its output muxer
+    // from the extension and refuses to write a bare ".part" file.
+    const tmpFile = `${job.outFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp.jpg`;
     try {
       const { spawn } = require('child_process');
       const bin = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
       const child = spawn(bin, ['-y', '-loglevel', 'error', '-i', job.srcFile,
-        '-vf', `scale=${job.width}:-2:flags=lanczos`, '-q:v', '4', job.outFile],
+        '-vf', `scale=${job.width}:-2:flags=lanczos`, '-q:v', '4', tmpFile],
         { stdio: 'ignore' });
-      const done = () => { posterVariantRunning--; drainPosterVariants(); };
-      child.on('error', done);
-      child.on('close', done);
+      child.on('error', () => {
+        fs.promises.unlink(tmpFile).catch(() => {}).finally(() => done(false));
+      });
+      child.on('close', (code) => {
+        if (code !== 0) {
+          fs.promises.unlink(tmpFile).catch(() => {}).finally(() => done(false));
+          return;
+        }
+        // Atomic publish: nobody can ever serve (or edge-cache) a partially
+        // written JPEG under the final variant name.
+        fs.promises.rename(tmpFile, job.outFile)
+          .then(async () => done(await posterVariantReady(job.outFile)))
+          .catch(async () => {
+            await fs.promises.unlink(tmpFile).catch(() => {});
+            done(false);
+          });
+      });
     } catch (e) {
-      posterVariantRunning--;
+      done(false);
     }
   }
 }
@@ -307,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 124,
-    versionName: '2.13.6',
+    versionCode: 125,
+    versionName: '2.13.7',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.13.6 — Fix: long spotlight titles on phones (e.g. The Hunger Games: Sunrise on the Reaping) no longer get cut off — the hero title can use a third line.'
-      : 'MovieFlix 2.13.6 — Fix: long spotlight titles on phones (e.g. The Hunger Games: Sunrise on the Reaping) no longer get cut off — the hero title can use a third line.'
+      ? 'MovieFlix TV 2.13.7 — Fixed movie playback errors, faster stream startup and 1080p CDN failover, and complete Android TV overhaul with clear focus rings, smooth 1-row D-pad scrolling, Series details fix, and faster TV load.'
+      : 'MovieFlix 2.13.7 — Fixed movie playback errors, faster stream startup and 1080p CDN failover, and complete Android TV overhaul with clear focus rings, smooth 1-row D-pad scrolling, Series details fix, and faster TV load.'
   });
 });
 
@@ -526,7 +593,13 @@ app.get('/api/series', (req, res) => {
 // have and only download the full catalog when something actually changed.
 app.get('/api/moviebox/catalog/meta', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.json(getMovieBoxCatalogMeta());
+  const meta = getMovieBoxCatalogMeta();
+  res.json(meta);
+  // Track version changes in the delta journal while clients poll meta; this
+  // only hashes when fetchedAt actually moved (a few ms otherwise).
+  if (meta.fetchedAt && meta.fetchedAt !== catalogDeltaState.version && !catalogDeltaSyncPromise) {
+    syncCatalogDeltaState().catch(() => {});
+  }
 });
 
 // "Top 10 on MovieFlix" — the titles actually watched here, ranked by total
@@ -638,10 +711,21 @@ function parseCatalogOptions(query) {
 // Slim the wire payload: duplicate artwork fields, the unused detailUrl
 // (client has a search fallback) and each audio edition's repeated title are
 // dead weight on 65k rows.
+function normalizeCatalogArtworkPath(value) {
+  return typeof value === 'string' && /^\/api\/moviebox\/(?:poster|backdrop)\/mb_[^./?#]+$/.test(value)
+    ? `${value}.jpg`
+    : value;
+}
+
 function slimCatalogMovies(movies) {
   if (!Array.isArray(movies)) return movies;
   return movies.map((m) => {
     const out = { ...m };
+    // Rows saved before the .jpg suffix existed carry the extensionless proxy
+    // path (not edge-cacheable). Normalise on the way out so full and compact
+    // catalogs describe the same URL.
+    if ('poster' in out) out.poster = normalizeCatalogArtworkPath(out.poster);
+    if ('backdrop' in out) out.backdrop = normalizeCatalogArtworkPath(out.backdrop);
     if (out.poster === out.posterUrl) delete out.poster;
     if (out.backdrop === out.backdropUrl || out.backdrop === out.posterUrl) delete out.backdrop;
     if ('detailUrl' in out) delete out.detailUrl;
@@ -653,6 +737,197 @@ function slimCatalogMovies(movies) {
     return out;
   });
 }
+
+// ---------------------------------------------------------------------------
+// Incremental catalog sync (delta journal)
+// ---------------------------------------------------------------------------
+// A phone used to re-download the whole ~20 MB gzipped catalog whenever
+// fetchedAt moved — and it moves on every publish-window sync and edition
+// sweep, i.e. every few minutes — straight through the home tunnel. The delta
+// view of the same data is usually a few dozen KB.
+//
+// Changes are detected by fingerprinting every row whenever the catalog
+// version changes. That catches every mutation path (publish window, edition
+// sweep, dub merges, purges) without instrumenting each one. Each observed
+// version appends a journal entry covering the previous observed version to
+// this one. A client sends the version it holds and gets the compact rows that
+// differ plus the ids that vanished. Clients older than the journal window
+// (or from before a server restart) are told `full: true` and do a clean full
+// sync.
+const CATALOG_DELTA_MAX_AGE_MS = 72 * 60 * 60 * 1000;
+const CATALOG_DELTA_MAX_ENTRIES = 600;
+const CATALOG_DELTA_MAX_SHARE = 0.4;   // above this a full download is cheaper
+const catalogDeltaState = { version: null, hashes: new Map(), journal: [] };
+let catalogDeltaSyncPromise = null;
+
+function fingerprintCatalogMovie(m) {
+  const s = JSON.stringify(m);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9747b28c;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(36) + '.' + (h2 >>> 0).toString(36);
+}
+
+async function syncCatalogDeltaStateOnce() {
+  for (let pass = 0; pass < 3; pass++) {
+    const meta = getMovieBoxCatalogMeta();
+    const version = meta.fetchedAt || null;
+    if (!version || catalogDeltaState.version === version) return;
+    const movies = getMovieBoxCatalogSnapshot() || [];
+    const next = new Map();
+    let moved = false;
+    for (let i = 0; i < movies.length; i += 3000) {
+      const end = Math.min(movies.length, i + 3000);
+      for (let j = i; j < end; j++) {
+        const m = movies[j];
+        if (m && m.id) next.set(String(m.id), fingerprintCatalogMovie(m));
+      }
+      // Yield so a ~300 ms hash pass never stalls a poster or stream response.
+      await new Promise((r) => setImmediate(r));
+      if ((getMovieBoxCatalogMeta().fetchedAt || null) !== version) { moved = true; break; }
+    }
+    // Catalog moved (or an item was mutated) mid-pass: hash again from the
+    // new version rather than recording a half-old state under a version tag.
+    if (moved) continue;
+    const prev = catalogDeltaState.hashes;
+    if (prev.size) {
+      const changed = [];
+      for (const [id, h] of next) if (prev.get(id) !== h) changed.push(id);
+      const removed = [];
+      for (const id of prev.keys()) if (!next.has(id)) removed.push(id);
+      // Always append one entry per observed version, even when the diff is
+      // empty: the next entry's `prevAt` must chain to this version, or a
+      // client sitting on it would be sent back for a full download.
+      const at = Date.parse(version) || Date.now();
+      const prevAt = Date.parse(catalogDeltaState.version) || at;
+      catalogDeltaState.journal.push({ at, prevAt, changed, removed });
+    }
+    const cutoff = Date.now() - CATALOG_DELTA_MAX_AGE_MS;
+    while (catalogDeltaState.journal.length > CATALOG_DELTA_MAX_ENTRIES
+      || (catalogDeltaState.journal.length && catalogDeltaState.journal[0].at < cutoff)) {
+      catalogDeltaState.journal.shift();
+    }
+    catalogDeltaState.hashes = next;
+    catalogDeltaState.version = version;
+    return;
+  }
+}
+
+// Serialised so two requests never hash the same version side by side.
+function syncCatalogDeltaState() {
+  if (!catalogDeltaSyncPromise) {
+    catalogDeltaSyncPromise = syncCatalogDeltaStateOnce().finally(() => { catalogDeltaSyncPromise = null; });
+  }
+  return catalogDeltaSyncPromise;
+}
+
+async function ensureCatalogDeltaState() {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await syncCatalogDeltaState();
+    if (catalogDeltaState.version === (getMovieBoxCatalogMeta().fetchedAt || null)) return;
+  }
+}
+
+function parseSinceMs(value) {
+  if (value === undefined || value === null || value === '') return 0;
+  const raw = String(value).trim();
+  const asNumber = Number(raw);
+  if (Number.isFinite(asNumber) && asNumber > 0) return asNumber;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+async function buildCatalogDelta(sinceParam) {
+  // The journal must describe exactly the version the rows are read from: if
+  // the catalog moves between hashing and reading, retry so a delta is never
+  // tagged with a version whose changes are missing from the journal.
+  let catalog = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await fetchMovieBoxCatalog();
+    await ensureCatalogDeltaState();
+    const candidate = await fetchMovieBoxCatalog();
+    const candidateVersion = candidate?.fetchedAt || null;
+    if (candidateVersion && catalogDeltaState.version === candidateVersion) {
+      catalog = candidate;
+      break;
+    }
+  }
+  if (!catalog) {
+    const meta = getMovieBoxCatalogMeta();
+    return { full: true, fetchedAt: meta.fetchedAt || null, total: meta.total || 0 };
+  }
+  const version = catalog?.fetchedAt || null;
+  const versionMs = Date.parse(version || '') || 0;
+  const movies = Array.isArray(catalog?.movies) ? catalog.movies : [];
+  const total = catalog?.total === undefined ? movies.length : catalog.total;
+  const sinceMs = parseSinceMs(sinceParam);
+  if (!versionMs || !sinceMs) return { full: true, fetchedAt: version, total };
+  if (sinceMs >= versionMs) return { delta: 1, unchanged: true, fetchedAt: version, total };
+  const journal = catalogDeltaState.journal;
+  if (!journal.length) return { full: true, fetchedAt: version, total };
+  // Coverage of the journal starts where the oldest entry's previous version
+  // ended; anything older must take the full download.
+  if (sinceMs < journal[0].prevAt) return { full: true, fetchedAt: version, total };
+  const changedIds = new Set();
+  const removedIds = new Set();
+  for (const entry of journal) {
+    if (entry.at > sinceMs) {
+      for (const id of entry.changed) changedIds.add(id);
+      for (const id of entry.removed) removedIds.add(id);
+    }
+  }
+  // Rows that exist now are sent as changed (even if a journal entry listed
+  // them removed earlier and they were re-added since); the rest are removals.
+  const byId = new Map();
+  const position = new Map();
+  for (let i = 0; i < movies.length; i++) {
+    const m = movies[i];
+    const id = String(m?.id || '');
+    if (!id) continue;
+    byId.set(id, m);
+    position.set(id, i);
+  }
+  const changedMovies = [];
+  for (const id of changedIds) {
+    const m = byId.get(id);
+    if (m) changedMovies.push(m);
+  }
+  changedMovies.sort((a, b) => (position.get(String(a.id)) || 0) - (position.get(String(b.id)) || 0));
+  if (changedMovies.length > movies.length * CATALOG_DELTA_MAX_SHARE) {
+    return { full: true, fetchedAt: version, total };
+  }
+  const removed = [];
+  for (const id of removedIds) if (!byId.has(id)) removed.push(id);
+  if (!changedMovies.length && !removed.length) {
+    return { delta: 1, unchanged: true, fetchedAt: version, total };
+  }
+  const encoded = encodeCompactCatalog({
+    source: catalog.source,
+    fetchedAt: version,
+    total,
+    movies: changedMovies,
+  });
+  return { ...encoded, delta: 1, full: false, removed };
+}
+
+app.get('/api/moviebox/catalog/delta', async (req, res) => {
+  try {
+    const payload = await buildCatalogDelta(req.query.since);
+    res.setHeader('Cache-Control', 'no-store');
+    if (payload.full || payload.unchanged) return res.json(payload);
+    // Same compact wire format as /catalog?compact=1 plus the `removed` list.
+    const body = Buffer.from(JSON.stringify(payload), 'utf8');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.status(200).send(body);
+  } catch (err) {
+    console.error('[MovieBox] Catalog delta error:', err.message);
+    return res.status(500).json({ error: 'Failed to build catalog delta' });
+  }
+});
 
 app.get('/api/moviebox/catalog', async (req, res) => {
   try {
@@ -673,6 +948,9 @@ app.get('/api/moviebox/catalog', async (req, res) => {
     const acceptEncoding = String(req.headers['accept-encoding'] || '');
     const encoding = /\bbr\b/.test(acceptEncoding) ? 'br' : (/gzip/.test(acceptEncoding) ? 'gzip' : null);
     const catalog = await fetchMovieBoxCatalog(force);
+    if (catalog?.fetchedAt && catalog.fetchedAt !== catalogDeltaState.version && !catalogDeltaSyncPromise) {
+      syncCatalogDeltaState().catch(() => {});
+    }
     const cacheKey = `${catalog.fetchedAt}|${limit}|${Number(compact)}`;
     // Cache first: the common request is a repeat, and slimming 65k rows is a
     // quarter of a second that used to be spent before the cache was checked.
@@ -971,7 +1249,13 @@ async function cachedImageSize(file) {
 
 app.get('/api/moviebox/poster/:id', async (req, res) => {
   try {
-    const { movie } = await findMovieBoxItem(req.params.id);
+    // Artwork URLs end in .jpg so Cloudflare's default cache (which decides
+    // by file extension) stores the thumbnail at the edge; the extensionless
+    // URL stays valid for installed builds that predate the suffix.
+    const idParam = String(req.params.id || '');
+    const posterId = idParam.replace(/\.(?:jpe?g|webp|png)$/i, '');
+    const hasImageExt = posterId !== idParam;
+    const { movie } = await findMovieBoxItem(posterId);
     const remote = movie
       ? (movie.posterUrl || (typeof movie.poster === 'string' && movie.poster.startsWith('http') ? movie.poster : null))
       : null;
@@ -990,11 +1274,7 @@ app.get('/api/moviebox/poster/:id', async (req, res) => {
       try {
         const sid = String(movie?.subjectId || movie?.id || '').replace(/^mb_/, '');
         if (!sid) return null;
-        const r = await fetch(`https://h5-api.aoneroom.com/wefeed-h5api-bff/detail?subjectId=${encodeURIComponent(sid)}`, {
-          signal: AbortSignal.timeout(12000)
-        });
-        if (!r.ok) return null;
-        const j = await r.json();
+        const j = await bffFetch(`https://h5-api.aoneroom.com/wefeed-h5api-bff/detail?subjectId=${encodeURIComponent(sid)}`);
         const cover = j?.data?.subject?.cover?.url;
         if (typeof cover === 'string' && cover.startsWith('http') && cover !== remote) {
           movie.posterUrl = cover;
@@ -1063,7 +1343,8 @@ app.get('/api/moviebox/poster/:id', async (req, res) => {
     } catch (e) {
       const healed = await healPosterFromDetail();
       if (healed) {
-        return res.redirect(302, `/api/moviebox/poster/${encodeURIComponent(req.params.id)}${wantW ? '?w=' + wantW : ''}`);
+        const suffix = hasImageExt ? `.${idParam.slice(posterId.length + 1)}` : '';
+        return res.redirect(302, `/api/moviebox/poster/${encodeURIComponent(posterId)}${suffix}${wantW ? '?w=' + wantW : ''}`);
       }
       // Genuinely dead artwork (the source CDN 404s and the detail API holds
       // the same URL). Flag the row so the client keeps it out of featured
@@ -1071,16 +1352,25 @@ app.get('/api/moviebox/poster/:id', async (req, res) => {
       if (movie) movie.posterDead = Date.now();
     }
     if (!(await isValidPoster(localFile))) return sendPosterPlaceholder(res, movie?.title);
-    // Serve the right-sized variant (?w=). Generation is QUED AND ASYNC:
-    // the first request gets the original instantly and the resized file is
-    // ready for the next visit — inline ffmpeg made a 30-card grid burst
-    // wait seconds per image and time out into placeholder art.
-    if (variantFile && await isValidPoster(variantFile)) {
+    // Serve the right-sized variant (?w=). The first request waits briefly
+    // for the resize (ffmpeg ~100 ms, bounded by POSTER_VARIANT_WAIT_MS) so
+    // the response — and the Cloudflare edge copy of a .jpg URL — is the
+    // small thumbnail. A still-pending resize gets the original tagged
+    // no-store, never letting a browser or the edge pin the heavy original to
+    // the thumbnail URL.
+    if (variantFile) {
+      if (!(await isValidPoster(variantFile))) {
+        await ensurePosterVariant(localFile, variantFile, wantW, POSTER_VARIANT_WAIT_MS);
+      }
+      if (await isValidPoster(variantFile)) {
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        return res.sendFile(variantFile);
+      }
       res.setHeader('Content-Type', 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      return res.sendFile(variantFile);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.sendFile(localFile);
     }
-    if (variantFile) queuePosterVariant(localFile, variantFile, wantW);
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=604800');
     return res.sendFile(localFile);
@@ -1093,7 +1383,9 @@ app.get('/api/moviebox/poster/:id', async (req, res) => {
 
 app.get('/api/moviebox/backdrop/:id', async (req, res) => {
   try {
-    const { movie } = await findMovieBoxItem(req.params.id);
+    const idParam = String(req.params.id || '');
+    const backdropId = idParam.replace(/\.(?:jpe?g|webp|png)$/i, '');
+    const { movie } = await findMovieBoxItem(backdropId);
     const remote = movie
       ? (movie.backdropUrl || (typeof movie.backdrop === 'string' && movie.backdrop.startsWith('http') ? movie.backdrop : null) || movie.posterUrl || (typeof movie.poster === 'string' && movie.poster.startsWith('http') ? movie.poster : null))
       : null;
@@ -1158,6 +1450,122 @@ app.options('/api/moviebox/stream/:id', (req, res) => {
 });
 
 const streamRefreshHits = new Map();
+
+// ---- Resilient upstream CDN stream opener ----
+// bcdnxw.hakunaymatata.com resolves to ~7 round-robin IPv4 edge servers, and
+// 2 of 7 regularly blackhole TCP connect for 10-15s (measured 2026-12-25:
+// 49.213.20.140 and 49.213.20.132 ECONNRESET after 10-13s while the healthy
+// 5 answer in 222-642ms). Plain fetch() randomly hits dead IPs on cold plays,
+// seeks and 1080p switches. This opener keeps warm keep-alive sockets to the
+// last healthy IP, bounds only the connect/headers phase to 3.5s, skips dead
+// IPs for 3 minutes, guards every resolved IP with isPrivateHost (SSRF), and
+// keeps full TLS SNI + cert verification.
+const streamHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 15000 });
+const streamHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 15000 });
+const cdnDnsCache = new Map();      // hostname -> { ips, expiresAt }
+const badCdnIps = new Map();        // ip -> expiresAt
+const lastGoodCdnIp = new Map();    // hostname -> ip
+const CDN_DNS_TTL_MS = 60 * 1000;
+const CDN_BAD_IP_TTL_MS = 3 * 60 * 1000;
+
+async function resolvePublicCdnIps(hostname) {
+  if (net.isIP(hostname)) {
+    return isPrivateHost(hostname) ? [] : [hostname];
+  }
+  const now = Date.now();
+  const cached = cdnDnsCache.get(hostname);
+  if (cached && cached.expiresAt > now && cached.ips.length) return cached.ips;
+  const rows = await dns.lookup(hostname, { all: true, family: 4 });
+  const ips = [...new Set(rows.map(r => r.address).filter(ip => ip && !isPrivateHost(ip)))];
+  if (ips.length) cdnDnsCache.set(hostname, { ips, expiresAt: now + CDN_DNS_TTL_MS });
+  return ips;
+}
+
+function requestSingleCdnIp(u, targetIp, headers, connectTimeoutMs, isCancelled, onActiveReq) {
+  return new Promise((resolve, reject) => {
+    if (isCancelled()) return reject(Object.assign(new Error('client disconnected'), { name: 'AbortError' }));
+    const isHttps = u.protocol === 'https:';
+    const lib = isHttps ? https : http;
+    const reqHeaders = { ...headers, Host: u.host };
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      fn(val);
+    };
+    const upstreamReq = lib.request({
+      host: targetIp,
+      port: u.port ? parseInt(u.port, 10) : (isHttps ? 443 : 80),
+      path: `${u.pathname}${u.search}`,
+      method: 'GET',
+      agent: isHttps ? streamHttpsAgent : streamHttpAgent,
+      ...(isHttps ? { servername: u.hostname } : {}),
+      headers: reqHeaders
+    }, (upstreamRes) => {
+      // Clear connect/headers timeout immediately once headers arrive: the
+      // body IS the movie and must stream unbounded.
+      clearTimeout(timer);
+      done(resolve, upstreamRes);
+    });
+    const timer = setTimeout(() => {
+      const err = Object.assign(new Error(`upstream connect timeout (${targetIp})`), { code: 'ETIMEDOUT' });
+      upstreamReq.destroy(err);
+      done(reject, err);
+    }, connectTimeoutMs);
+    onActiveReq(upstreamReq);
+    upstreamReq.on('error', (err) => {
+      clearTimeout(timer);
+      done(reject, err);
+    });
+    upstreamReq.end();
+  });
+}
+
+async function openCdnStream(rawUrl, headers, isCancelled, onActiveReq, connectTimeoutMs = 3500, redirectsLeft = 3) {
+  const safeUrl = safeRemoteUrl(rawUrl);
+  if (!safeUrl) throw new Error('Stream host refused');
+  const u = new URL(safeUrl);
+  const allIps = await resolvePublicCdnIps(u.hostname);
+  if (!allIps.length) throw new Error('Stream host resolved to no public address');
+
+  const now = Date.now();
+  let healthy = allIps.filter(ip => (badCdnIps.get(ip) || 0) <= now);
+  if (!healthy.length) {
+    // Every IP expired/failed recently: clear marks so we can recover.
+    for (const ip of allIps) badCdnIps.delete(ip);
+    healthy = allIps.slice();
+  }
+  const preferred = lastGoodCdnIp.get(u.hostname);
+  const ordered = preferred && healthy.includes(preferred)
+    ? [preferred, ...healthy.filter(ip => ip !== preferred)]
+    : healthy.slice();
+  // Try up to 4 distinct IPs (typically succeeds on #1 in ~200ms via keep-alive).
+  const candidates = ordered.slice(0, Math.min(4, ordered.length));
+  let lastErr = null;
+  for (const ip of candidates) {
+    if (isCancelled()) throw Object.assign(new Error('client disconnected'), { name: 'AbortError' });
+    try {
+      const upstreamRes = await requestSingleCdnIp(u, ip, headers, connectTimeoutMs, isCancelled, onActiveReq);
+      lastGoodCdnIp.set(u.hostname, ip);
+      badCdnIps.delete(ip);
+      const status = upstreamRes.statusCode || 502;
+      if ([301, 302, 303, 307, 308].includes(status) && upstreamRes.headers.location && redirectsLeft > 0) {
+        const nextUrl = new URL(upstreamRes.headers.location, u.href).href;
+        upstreamRes.resume();
+        return openCdnStream(nextUrl, headers, isCancelled, onActiveReq, connectTimeoutMs, redirectsLeft - 1);
+      }
+      return upstreamRes;
+    } catch (err) {
+      if (isCancelled() || err?.name === 'AbortError') throw err;
+      lastErr = err;
+      if (lastGoodCdnIp.get(u.hostname) === ip) lastGoodCdnIp.delete(u.hostname);
+      badCdnIps.set(ip, Date.now() + CDN_BAD_IP_TTL_MS);
+      console.warn(`[MovieBox] CDN IP ${ip} failed (${err?.code || err?.message}), failing over...`);
+    }
+  }
+  throw lastErr || new Error('All CDN edge IPs failed');
+}
+
 app.get('/api/moviebox/stream/:id', async (req, res) => {
   try {
     console.log(`[MovieBox] Stream request for ${req.params.id} (range: ${req.headers.range || 'none'})`);
@@ -1198,15 +1606,22 @@ app.get('/api/moviebox/stream/:id', async (req, res) => {
     }
 
     // Sleeping editions (an original the channel listing never surfaced) are
-    // pulled in via search right before playback so the default audio matches
-    // the film's own language.
-    movie = await enrichCardEditions(movie);
+    // pulled in via search. Do NOT block Play start for 1.5-4.5s when we
+    // already have a detailPath and the caller did not request a specific
+    // alternate audio edition; enrich in the background for next time.
+    const audioId = req.query.audio ? String(req.query.audio) : null;
+    const needsEditionWait = !movie.detailPath ||
+      (audioId && (!Array.isArray(movie.audioVersions) || !movie.audioVersions.some(v => String(v.subjectId) === audioId)));
+    if (needsEditionWait) {
+      movie = await enrichCardEditions(movie);
+    } else {
+      enrichCardEditions(movie).catch(() => {});
+    }
 
     // An alternate audio edition can be requested via ?audio=<subjectId>.
     // Dub editions are separate upstream subjects sharing one catalog card,
     // so switching the audio track simply resolves the chosen edition's stream.
     let target = { subjectId: movie.subjectId, detailPath: movie.detailPath };
-    const audioId = req.query.audio ? String(req.query.audio) : null;
     if (audioId && Array.isArray(movie.audioVersions)) {
       const version = movie.audioVersions.find(v => String(v.subjectId) === audioId);
       if (version && version.detailPath) {
@@ -1288,22 +1703,30 @@ app.get('/api/moviebox/stream/:id', async (req, res) => {
       return res.status(502).json({ error: 'Stream host refused', message: 'The stream host is not reachable from this server.' });
     }
 
-    // Bound the CONNECT/headers phase only: a stalled CDN used to hang this
-    // fetch forever ("Connection is taking too long" on every player). The
-    // body itself must stream unbounded — it IS the video.
-    const headersArrived = fetch(targetStreamUrl, { headers: upstreamHeaders });
-    const connectTimeout = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('upstream connect timeout')), 15000);
-    });
-    connectTimeout.catch(() => {});
-    let upstream;
+    // Track active upstream request/response so seeks, quality switches
+    // (e.g. 1080p) and closed tabs cancel the upstream CDN socket immediately
+    // instead of competing for home-tunnel bandwidth.
+    let clientClosed = false;
+    let activeReq = null;
+    let activeRes = null;
+    const onClientClose = () => {
+      if (res.writableEnded) return;
+      clientClosed = true;
+      if (activeReq && !activeReq.destroyed) activeReq.destroy();
+      if (activeRes && !activeRes.destroyed) activeRes.destroy();
+    };
+    res.on('close', onClientClose);
+
+    // Open upstream via DNS-aware IP failover (3.5s connect/headers timeout,
+    // skips dead edge IPs for 3m, warm keep-alive socket to last healthy IP).
+    // The body itself streams unbounded once headers arrive.
+    let upstreamRes;
     try {
-      upstream = await Promise.race([headersArrived, connectTimeout]);
+      upstreamRes = await openCdnStream(targetStreamUrl, upstreamHeaders, () => clientClosed, (r) => { activeReq = r; }, 3500);
     } catch (e) {
-      console.warn(`[MovieBox] Upstream connect timed out for ${movie.title} — re-resolving once`);
+      if (clientClosed) return;
+      console.warn(`[MovieBox] Upstream connect failed for ${movie.title} — re-resolving once:`, e.message);
       telemetry.emit('stream_connect_timeout', { mediaId: req.params.id, kind: 'connect_timeout', detail: e.message });
-      // Retry button must not reuse the same slow URL from cache: invalidate,
-      // re-resolve (the resolver races 4 hosts) and try the fresh URL once.
       invalidateStreamCache(target.subjectId, seParam, epParam, req.query.res);
       try {
         const retryResolve = resolveMovieBoxStream(target.subjectId, target.detailPath, seParam, epParam, req.query.res);
@@ -1312,53 +1735,65 @@ app.get('/api/moviebox/stream/:id', async (req, res) => {
         });
         retryResolveTimeout.catch(() => {});
         const fresh = await Promise.race([retryResolve, retryResolveTimeout]);
+        if (clientClosed) return;
         const freshUrl = fresh && (fresh.url || fresh.streamUrl);
         if (!freshUrl) throw new Error('no fresh url');
         if (!safeRemoteUrl(freshUrl)) throw new Error('fresh url is not a public web address');
-        const retryArrived = fetch(safeRemoteUrl(freshUrl), { headers: upstreamHeaders });
-        const retryTimeout = new Promise((_, reject) => {
-          setTimeout(() => reject(new Error('upstream connect timeout (retry)')), 15000);
-        });
-        retryTimeout.catch(() => {});
-        upstream = await Promise.race([retryArrived, retryTimeout]);
-        if (!upstream.ok && upstream.status !== 206) throw new Error('fresh url also ' + upstream.status);
+        upstreamRes = await openCdnStream(safeRemoteUrl(freshUrl), upstreamHeaders, () => clientClosed, (r) => { activeReq = r; }, 5000);
+        const retryStatus = upstreamRes.statusCode || 502;
+        if ((retryStatus < 200 || retryStatus >= 300) && retryStatus !== 206) {
+          upstreamRes.resume();
+          throw new Error('fresh url also ' + retryStatus);
+        }
       } catch (e2) {
+        if (clientClosed) return;
         console.warn(`[MovieBox] Re-resolve also failed for ${movie.title}:`, e2.message);
         return res.status(504).json({ error: 'Stream host is busy', message: 'The stream host did not respond in time. Try again.' });
       }
     }
-    if (upstream.status === 416) {
+    if (clientClosed) {
+      upstreamRes.destroy();
+      return;
+    }
+    activeRes = upstreamRes;
+    let status = upstreamRes.statusCode || 502;
+    if (status === 416) {
       // Range past EOF: the URL is healthy, the player just seeked beyond the
       // end. Answer 416 (the correct semantic) instead of masking it as 502,
       // which players treat as a dead stream.
+      upstreamRes.resume();
       return res.status(416).json({ error: 'Requested range not satisfiable' });
     }
-    if (!upstream.ok && upstream.status !== 206) {
+    if ((status < 200 || status >= 300) && status !== 206) {
+      upstreamRes.resume();
       // Only CDN-token expiry (401/403/410) warrants a re-resolve; other
       // statuses are passed through so players see the real reason.
-      if (upstream.status === 401 || upstream.status === 403 || upstream.status === 410) {
-        console.warn(`[MovieBox] Upstream returned ${upstream.status} for ${movie.title}, invalidating cache and retrying...`);
+      if (status === 401 || status === 403 || status === 410) {
+        console.warn(`[MovieBox] Upstream returned ${status} for ${movie.title}, invalidating cache and retrying...`);
         invalidateStreamCache(target.subjectId, seParam, epParam, req.query.res);
         try {
           const fresh = await resolveMovieBoxStream(target.subjectId, target.detailPath, seParam, epParam, req.query.res);
           const retryUrl = fresh && (fresh.url || fresh.streamUrl);
-          if (retryUrl && safeRemoteUrl(retryUrl)) {
-            const retryArrived = fetch(safeRemoteUrl(retryUrl), { headers: upstreamHeaders });
-            const retryTimeout = new Promise((_, reject) => {
-              setTimeout(() => reject(new Error('upstream connect timeout (retry)')), 15000);
-            });
-            retryTimeout.catch(() => {});
-            upstream = await Promise.race([retryArrived, retryTimeout]);
+          if (!clientClosed && retryUrl && safeRemoteUrl(retryUrl)) {
+            upstreamRes = await openCdnStream(safeRemoteUrl(retryUrl), upstreamHeaders, () => clientClosed, (r) => { activeReq = r; }, 5000);
+            activeRes = upstreamRes;
+            status = upstreamRes.statusCode || 502;
           }
         } catch (retryErr) {
+          if (clientClosed) return;
           console.warn(`[MovieBox] Stream retry failed:`, retryErr.message);
         }
-        if (!upstream.ok && upstream.status !== 206) {
-          return res.status(502).json({ error: `Upstream responded ${upstream.status}` });
+        if (clientClosed) {
+          if (activeRes && !activeRes.destroyed) activeRes.destroy();
+          return;
+        }
+        if ((status < 200 || status >= 300) && status !== 206) {
+          if (activeRes) activeRes.resume();
+          return res.status(502).json({ error: `Upstream responded ${status}` });
         }
       } else {
-        telemetry.emit('proxy_upstream_error', { mediaId: req.params.id, kind: 'upstream_status', code: String(upstream.status), route: '/api/moviebox/stream', detail: `upstream ${upstream.status}` });
-        return res.status(upstream.status >= 500 ? 502 : upstream.status).json({ error: `Upstream responded ${upstream.status}` });
+        telemetry.emit('proxy_upstream_error', { mediaId: req.params.id, kind: 'upstream_status', code: String(status), route: '/api/moviebox/stream', detail: `upstream ${status}` });
+        return res.status(status >= 500 ? 502 : status).json({ error: `Upstream responded ${status}` });
       }
     }
 
@@ -1366,23 +1801,38 @@ app.get('/api/moviebox/stream/:id', async (req, res) => {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, OPTIONS, HEAD',
       'Access-Control-Allow-Headers': '*',
-      'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
-      'Content-Type': upstream.headers.get('content-type') || 'video/mp4',
-      'Cache-Control': 'no-store',
+      'Accept-Ranges': upstreamRes.headers['accept-ranges'] || 'bytes',
+      'Content-Type': upstreamRes.headers['content-type'] || 'video/mp4',
+      'Cache-Control': 'no-store, no-transform',
+      'X-Accel-Buffering': 'no',
       'X-Stream-Resolution': resolved.resolution || ''
     };
-    const contentRange = upstream.headers.get('content-range');
+    const contentRange = upstreamRes.headers['content-range'];
     if (contentRange) headers['Content-Range'] = contentRange;
-    const contentLength = upstream.headers.get('content-length');
+    const contentLength = upstreamRes.headers['content-length'];
     if (contentLength) headers['Content-Length'] = contentLength;
 
-    res.writeHead(upstream.status, headers);
-    if (req.method === 'HEAD' || !upstream.body) return res.end();
+    res.writeHead(status, headers);
+    if (req.method === 'HEAD') {
+      upstreamRes.resume();
+      return res.end();
+    }
 
-    const nodeStream = Readable.fromWeb(upstream.body);
-    nodeStream.pipe(res);
-    req.on('close', () => nodeStream.destroy());
+    // Handle upstream mid-stream resets instead of crashing into
+    // uncaughtException (the old Readable.fromWeb pipe threw "terminated").
+    upstreamRes.on('error', (streamErr) => {
+      if (!clientClosed && streamErr?.name !== 'AbortError') {
+        console.warn(`[MovieBox] Upstream stream ended early for ${movie.title}:`, streamErr?.message || streamErr);
+      }
+      if (!res.writableEnded) res.destroy();
+    });
+    res.on('error', () => {
+      if (activeReq && !activeReq.destroyed) activeReq.destroy();
+      if (upstreamRes && !upstreamRes.destroyed) upstreamRes.destroy();
+    });
+    upstreamRes.pipe(res);
   } catch (err) {
+    if (err?.name === 'AbortError' || res.writableEnded) return;
     console.error('[MovieBox] Stream proxy error:', err.message);
     telemetry.emit('proxy_upstream_error', { mediaId: req.params.id, kind: 'fetch_error', route: '/api/moviebox/stream', detail: err.message });
     if (!res.headersSent) res.status(502).json({ error: 'Stream fetch failed', message: err.message });
