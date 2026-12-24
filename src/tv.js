@@ -56,8 +56,9 @@ const FOCUSABLE = [
   'input:not([disabled]):not([type=hidden])',
   'select:not([disabled])',
   '[tabindex="0"]',
-  // click-target cards (divs with onClick) used across the app
+  // click-target cards (divs/articles with onClick) used across the app
   '.cine-card',
+  '.cat-card',
   '.moviebox-card',
   '.series-card',
   '.movie-list-item',
@@ -70,6 +71,7 @@ const FOCUSABLE = [
   '.universe-tile-card',
   '.lang-hub-card',
   '.hist-card',
+  '.hist-row-media',
   '.vf-nav-link',
   '.cine-dock-item',
   '.hub-filter-btn',
@@ -80,15 +82,47 @@ const FOCUSABLE = [
 // D-pad presses (ArrowDown bounced between card and its own hidden button,
 // taking 3+ presses per shelf). On TV, pressing OK on a card opens details
 // where the Play button is immediately auto-focused.
-const TV_SKIP_SELECTOR = '.cine-card-play-btn, .top10-quick-play, .det-rec-play-pill, .det-rich-ep-play-overlay, .det-rich-ep-action-btn, .home-hero__rail-item';
+const TV_SKIP_SELECTOR = '.cine-card-play-btn, .cat-card-play, .continue-play-circle, .continue-remove-btn, .top10-quick-play, .det-rec-play-pill, .det-rich-ep-play-overlay, .det-rich-ep-action-btn, .home-hero__rail-item';
 
 const ROW_CONTAINER_SELECTOR = '.home-shelf, .det-recommendations-rail, .home-hero__actions, .det-cta-actions-row, .det-audio-pills-row, .det-seasons-bar';
 const HORIZONTAL_RAIL_SELECTOR = '.home-shelf__track, .det-recommendations-rail, .det-audio-pills-row, .det-seasons-bar';
 
+const CARD_SELECTOR = '.cine-card, .cat-card, .series-card, .moviebox-card, .continue-card, .top10-poster-card, .movie-list-item, [tabindex="0"], button:not([disabled])';
+
+const MODAL_ROOT_SELECTOR = '.det-modal-overlay, .cw-modal-overlay, [role="dialog"][aria-modal="true"]';
+
+/** Normalize keyboard events across desktop browsers and Android TV remotes
+ *  (MiTV / Fire TV / webOS / Tizen emit keyCode 19-23, 66, 4, or legacy names). */
+function normalizeDirection(e) {
+  const k = e.key;
+  if (k === 'ArrowUp' || k === 'Up') return [0, -1];
+  if (k === 'ArrowDown' || k === 'Down') return [0, 1];
+  if (k === 'ArrowLeft' || k === 'Left') return [-1, 0];
+  if (k === 'ArrowRight' || k === 'Right') return [1, 0];
+  switch (e.keyCode) {
+    case 19: case 38: return [0, -1]; // DPAD_UP
+    case 20: case 40: return [0, 1];  // DPAD_DOWN
+    case 21: case 37: return [-1, 0]; // DPAD_LEFT
+    case 22: case 39: return [1, 0];  // DPAD_RIGHT
+    default: return null;
+  }
+}
+
+function getActiveModal() {
+  const modals = [...document.querySelectorAll(MODAL_ROOT_SELECTOR)].filter((el) => {
+    if (!el.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 2 || r.height <= 2) return false;
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden';
+  });
+  return modals.length ? modals[modals.length - 1] : null;
+}
+
 function shouldSkipForTv(el) {
   if (!el || !el.isConnected) return true;
   if (el.matches && el.matches(TV_SKIP_SELECTOR)) return true;
-  if (el.closest && el.closest('[aria-hidden="true"], .cine-card-hover-overlay, .top10-hover-overlay')) return true;
+  if (el.closest && el.closest('[aria-hidden="true"], .cine-card-hover-overlay, .cat-card-overlay, .continue-card-overlay, .top10-hover-overlay')) return true;
   return false;
 }
 
@@ -111,8 +145,8 @@ function center(r) {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
-function collectCandidates() {
-  return [...document.querySelectorAll(FOCUSABLE)].filter(isRendered).map((el) => {
+function collectCandidates(scope = document) {
+  return [...scope.querySelectorAll(FOCUSABLE)].filter(isRendered).map((el) => {
     if (!el.hasAttribute('tabindex') && el.tabIndex < 0) el.setAttribute('tabindex', '-1');
     return el;
   });
@@ -162,8 +196,9 @@ function closestByX(items, targetX) {
   return best;
 }
 
-/** Ordered vertical zones on Home so 1 ArrowDown = exactly 1 shelf row. */
-function getHomeZones() {
+/** Ordered vertical zones across ANY shelf page (Home, Movies, Series, Genres,
+ *  Languages) so 1 ArrowDown = exactly 1 shelf row everywhere. */
+function getShelfZones() {
   const zones = [];
   const nav = document.querySelector('.vf-nav');
   if (nav) {
@@ -178,7 +213,7 @@ function getHomeZones() {
   const shelves = [...document.querySelectorAll('.home-shelf')];
   for (const shelf of shelves) {
     const track = shelf.querySelector('.home-shelf__track') || shelf;
-    const cards = [...track.querySelectorAll('.cine-card, .series-card, .moviebox-card, .continue-card, .top10-poster-card, .movie-list-item, [tabindex="0"], button:not([disabled])')].filter(isRendered);
+    const cards = [...track.querySelectorAll(CARD_SELECTOR)].filter(isRendered);
     if (cards.length) zones.push({ el: shelf, items: cards });
   }
   return zones;
@@ -242,18 +277,29 @@ export function useTvNavigation() {
 
     // Land focus on the primary Play button (or first visible card) shortly
     // after boot so the user immediately sees the remote cursor in the hero —
-    // never on the corner brand logo.
+    // never on the corner brand logo (which reloads the app if clicked on Home).
     let bootFocus = null;
+    let bootTries = 0;
     const scheduleBootFocus = () => {
       bootFocus = setTimeout(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
-        const target =
+        const primary =
           document.querySelector('.det-page .det-play-primary-btn') ||
-          document.querySelector('.home-hero__actions .vf-btn.primary') ||
-          [...document.querySelectorAll('.home-shelf .cine-card, .home-shelf .top10-poster-card, .home-shelf .series-card')].find(isVisible) ||
-          [...document.querySelectorAll(FOCUSABLE)].find(isVisible);
-        if (target) focusAndReveal(target);
-      }, 900);
+          document.querySelector('.home-hero__actions .vf-btn.primary');
+        if (primary && isVisible(primary)) {
+          focusAndReveal(primary);
+          return;
+        }
+        // Wait briefly for the hero CTA to mount before settling on a shelf card.
+        if (++bootTries < 16) {
+          scheduleBootFocus();
+          return;
+        }
+        const fallback =
+          [...document.querySelectorAll('.home-shelf .cine-card, .home-shelf .cat-card, .home-shelf .top10-poster-card, .home-shelf .series-card')].find(isVisible) ||
+          [...document.querySelectorAll(FOCUSABLE)].find((el) => !el.classList.contains('vf-brand') && isVisible(el));
+        if (fallback) focusAndReveal(fallback);
+      }, 250);
     };
     if (tvActive) {
       html.classList.add('tv-mode');
@@ -271,7 +317,7 @@ export function useTvNavigation() {
 
     let rafPending = false;
     const onKeyDown = (e) => {
-      const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+      const dir = normalizeDirection(e);
       const active = document.activeElement;
       // Not in TV mode yet: only a D-pad direction from a TV-like environment
       // (big screen, no hover/pointer, or a TV user agent) switches it on.
@@ -284,11 +330,17 @@ export function useTvNavigation() {
       // Remote Back (LG webOS 461, Samsung Tizen 10009, GoBack/BrowserBack,
       // Android Back keyCode 4): outside the player it must behave like the
       // remote's Back — never leave the app. The player owns its own Back.
-      const isRemoteBack = e.key === 'GoBack' || e.key === 'BrowserBack' || e.keyCode === 461 || e.keyCode === 10009 || e.keyCode === 4;
+      const isRemoteBack = e.key === 'GoBack' || e.key === 'BrowserBack' || e.key === 'Back' ||
+        e.keyCode === 461 || e.keyCode === 10009 || e.keyCode === 4;
       if (isRemoteBack) {
         if (document.querySelector('.pro-player-root')) return; // player handles Back
         e.preventDefault();
         if (document.querySelector('.sr-panel')) {
+          try { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (err) {}
+          return;
+        }
+        const openModal = getActiveModal();
+        if (openModal) {
           try { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (err) {}
           return;
         }
@@ -313,20 +365,25 @@ export function useTvNavigation() {
       if (document.querySelector('.sr-panel')) return;
 
       // Let text inputs keep caret movement
-      if (active && active.tagName === 'INPUT' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey) {
+      if (active && active.tagName === 'INPUT' && dir && dir[0] !== 0 && !e.altKey) {
         return;
       }
 
-      // Enter/Space/DPAD_CENTER (keyCode 23 / Select / OK) must click div-based
-      // cards (and native buttons if a TV WebView emits non-standard OK keys).
+      // Enter/Space/DPAD_CENTER (keyCode 23 or 66 / Select / OK / Center) must
+      // click div-based cards and native buttons reliably — Android TV WebViews
+      // frequently emit keyCode 23 ("Unidentified") without synthesizing a click.
       const isConfirm = e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' ||
-        e.key === 'Select' || e.key === 'OK' || e.key === 'Center' || e.keyCode === 23;
+        e.key === 'Select' || e.key === 'OK' || e.key === 'Center' ||
+        e.keyCode === 23 || e.keyCode === 66;
       if (isConfirm) {
         const el = active;
         if (!el || el === document.body) return;
         const tag = el.tagName;
-        const isNative = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
-        if (isNative && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) return;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const isNative = tag === 'BUTTON' || tag === 'A';
+        // Standard desktop Enter/Space on a native button/link fires click natively;
+        // Android DPAD_CENTER (23) and non-standard remote keys need explicit click().
+        if (isNative && e.keyCode !== 23 && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) return;
         e.preventDefault();
         e.stopPropagation();
         el.click();
@@ -341,6 +398,22 @@ export function useTvNavigation() {
         rafPending = true;
         requestAnimationFrame(() => { rafPending = false; });
         e.preventDefault();
+
+        // Modal focus trap: if an overlay modal (Update, CW Sync, etc.) is open,
+        // keep D-pad focus strictly inside it so focus never leaks behind it.
+        const activeModal = getActiveModal();
+        if (activeModal) {
+          const modalItems = collectCandidates(activeModal);
+          if (!modalItems.length) return;
+          if (!active || !activeModal.contains(active)) {
+            focusAndReveal(modalItems[0]);
+            return;
+          }
+          const mCurRect = active.getBoundingClientRect();
+          const mNext = nearestInDirection(mCurRect, modalItems.filter((el) => el !== active), dir[0], dir[1], dir[1] !== 0);
+          if (mNext) focusAndReveal(mNext);
+          return;
+        }
 
         const hasFocus = active && active !== document.body && active.isConnected && isRendered(active);
         const curRect = hasFocus
@@ -363,33 +436,45 @@ export function useTvNavigation() {
           }
         }
 
-        // 2. Vertical moves on Home jump cleanly ONE shelf zone per press
-        //    (Nav -> Hero Actions -> Shelf 1 -> Shelf 2 -> ...), even when the
-        //    next shelf is still below the viewport! No more dead presses or
-        //    bouncing inside a card.
-        const onHome = Boolean(document.querySelector('.cine-tab-home')) &&
+        // 2. Vertical moves on shelf pages (Home, Movies, Series, Genres,
+        //    Languages) jump cleanly ONE shelf zone per press when moving from
+        //    the navbar, hero actions, or inside any shelf — never bouncing or
+        //    making dead presses across off-screen shelves.
+        const inShelfPage = Boolean(document.querySelector('.home-shelf')) &&
           !document.querySelector('.det-page, .hist-page, .dl-page');
-        if (dir[1] !== 0 && onHome) {
-          const zones = getHomeZones();
+        if (dir[1] !== 0 && inShelfPage) {
+          const zones = getShelfZones();
           if (zones.length) {
             const curZoneIdx = hasFocus
               ? zones.findIndex((z) => z.el.contains(active))
               : -1;
             if (curZoneIdx >= 0) {
               const targetIdx = curZoneIdx + dir[1];
-              if (targetIdx >= 0 && targetIdx < zones.length) {
-                const targetEl = closestByX(zones[targetIdx].items, curX) || zones[targetIdx].items[0];
-                if (targetEl) {
-                  focusAndReveal(targetEl);
+              // On Genres/Languages/Movies/Series, allow leaving the Navbar down
+              // into the filter/tile grid above the first shelf instead of jumping
+              // straight over those tiles to Shelf 1.
+              const onHome = Boolean(document.querySelector('.cine-tab-home'));
+              if (onHome || curZoneIdx > 0 || dir[1] < 0) {
+                if (targetIdx >= 0 && targetIdx < zones.length) {
+                  // On non-Home pages, pressing Up from Shelf 1 should fall
+                  // through to the filter/grid tiles right above it if present.
+                  if (!onHome && targetIdx === 0 && dir[1] < 0) {
+                    // fall through to general spatial nav
+                  } else {
+                    const targetEl = closestByX(zones[targetIdx].items, curX) || zones[targetIdx].items[0];
+                    if (targetEl) {
+                      focusAndReveal(targetEl);
+                      return;
+                    }
+                  }
+                } else if (dir[1] > 0) {
+                  // Bottom shelf reached: keep focus cleanly without jumping.
+                  scrollPageBy(Math.round(window.innerHeight * 0.25));
+                  return;
+                } else if (dir[1] < 0) {
+                  window.scrollTo({ top: 0, behavior: 'auto' });
                   return;
                 }
-              } else if (dir[1] > 0) {
-                // Bottom shelf reached: keep focus cleanly without jumping.
-                scrollPageBy(Math.round(window.innerHeight * 0.25));
-                return;
-              } else if (dir[1] < 0) {
-                window.scrollTo({ top: 0, behavior: 'auto' });
-                return;
               }
             }
           }

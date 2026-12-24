@@ -61,8 +61,12 @@ function Navbar({
         <button
           className="vf-brand"
           onClick={() => {
-            if (activeTab === 'home' && onReplayIntro) {
-              onReplayIntro();
+            if (activeTab === 'home') {
+              if (document.documentElement.classList.contains('tv-mode')) {
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              } else if (onReplayIntro) {
+                onReplayIntro();
+              }
             } else {
               onTabChange('home');
             }

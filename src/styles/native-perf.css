@@ -186,15 +186,34 @@ html.tv-mode .hist-page button:focus,
 html.tv-mode .all-movies-view button:focus,
 html.tv-mode .all-movies-view [role="button"]:focus,
 html.tv-mode .universe-tile-card:focus,
-html.tv-mode .lang-hub-card:focus {
+html.tv-mode .lang-hub-card:focus,
+html.tv-mode .hist-row-media:focus,
+html.tv-mode .pro-player-root button:focus,
+html.tv-mode .pro-player-root [role="button"]:focus,
+html.tv-mode .pro-player-root .menu-option:focus,
+html.tv-mode .sr-panel button:focus,
+html.tv-mode .sr-tv-key:focus,
+html.tv-mode .det-modal-overlay button:focus,
+html.tv-mode .cw-modal-overlay button:focus {
   outline: 3px solid #ffffff !important;
   outline-offset: 2px !important;
   box-shadow: 0 0 0 6px #e50914 !important;
   z-index: 20 !important;
 }
 
+/* Search results pane: unmistakably highlight the selected row on TV. */
+html.tv-mode .sr-item.is-active {
+  outline: 3px solid #ffffff !important;
+  outline-offset: -1px !important;
+  box-shadow: 0 0 0 5px #e50914 !important;
+  background: rgba(229, 9, 20, 0.16) !important;
+  position: relative !important;
+  z-index: 5 !important;
+}
+
 /* Cards scale slightly on TV focus so the active poster pops from across the room. */
 html.tv-mode .cine-platform-root .cine-card:focus,
+html.tv-mode .cine-platform-root .cat-card:focus,
 html.tv-mode .cine-platform-root .series-card:focus,
 html.tv-mode .cine-platform-root .moviebox-card:focus,
 html.tv-mode .cine-platform-root .continue-card:focus,
@@ -213,32 +232,45 @@ html.tv-mode .det-rich-ep-card:focus {
   z-index: 20 !important;
 }
 
-/* Cancel the legacy App.css inner-poster lift/gold-border on TV so the poster
-   and its rating badge stay flush inside the outer white/red focus ring. */
+/* Cancel the legacy App.css / catalog.css inner-poster lift/gold-border on TV
+   so the poster and its rating badge stay flush inside the outer white/red ring. */
 html.tv-mode .cine-card:focus .cine-card-media,
 html.tv-mode .cine-card:focus-visible .cine-card-media,
+html.tv-mode .cat-card:focus .cat-card-media,
+html.tv-mode .cat-card:focus-visible .cat-card-media,
 html.tv-mode .top10-poster-card:focus .top10-poster-wrap,
 html.tv-mode .top10-poster-card:focus-visible .top10-poster-wrap {
   transform: none !important;
   border-color: transparent !important;
 }
 
-/* Give horizontal rails breathing room so the left/top/bottom of the focus
-   ring and scaled card never clip at the edge of the track. */
-html.tv-mode .home-shelf__track,
+/* Give horizontal rails vertical breathing room for the focus ring and
+   scaled card while preserving --home-gutter horizontal alignment so the
+   first card never clips at the left edge of the screen. */
+html.tv-mode .home-shelf__track {
+  padding-top: 18px !important;
+  padding-bottom: 18px !important;
+  scroll-padding-inline: var(--home-gutter, 40px) !important;
+}
 html.tv-mode .det-recommendations-rail {
   padding-top: 18px !important;
   padding-bottom: 18px !important;
-  padding-left: 20px !important;
-  padding-right: 20px !important;
-  scroll-padding-inline: 32px !important;
+  padding-left: 16px !important;
+  padding-right: 16px !important;
+  scroll-padding-inline: 28px !important;
 }
 
-/* Hide hover-only quick-play overlays on TV so focus never looks stuck on a
-   nested circle over the card artwork. */
+/* Hide hover-only quick-play overlays on TV (beats premium.css:1454) so focus
+   never gets trapped on nested circles over card artwork. */
 html.tv-mode .cine-card-hover-overlay,
+html.tv-mode .cat-card-overlay,
+html.tv-mode .cat-card:focus .cat-card-overlay,
+html.tv-mode .cine-card:focus .cat-card-overlay,
+html.tv-mode .continue-card-overlay,
 html.tv-mode .top10-hover-overlay {
   display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 /* Hero / detail art: drop the compositor filters (brightness/contrast). */

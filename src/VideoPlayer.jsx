@@ -229,7 +229,17 @@ const TV_CTRL_SEL = 'button:not([disabled]), [role="button"], .menu-option';
 function tvVisibleControls(root) {
   const out = [];
   if (!root) return out;
-  for (const el of root.querySelectorAll(TV_CTRL_SEL)) {
+  // Error / unavailable overlays sit above the chrome: keep D-pad focus
+  // strictly on Retry / Back instead of leaking behind onto Mute/Settings.
+  const errOverlay = root.querySelector('.player-error-overlay');
+  // When a popup menu is open (Quality / Audio / Speed / Subtitles / Settings),
+  // keep D-pad focus trapped inside that menu so arrows never jump behind it.
+  const openMenu = !errOverlay && [...root.querySelectorAll('.floating-menu')].find((m) => {
+    const r = m.getBoundingClientRect();
+    return r.width > 4 && r.height > 4 && getComputedStyle(m).visibility !== 'hidden' && getComputedStyle(m).display !== 'none';
+  });
+  const scope = errOverlay || openMenu || root;
+  for (const el of scope.querySelectorAll(TV_CTRL_SEL)) {
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4) continue;
     const cs = getComputedStyle(el);
@@ -257,6 +267,14 @@ function tvNextControl(root, fromEl, dx, dy) {
   return best;
 }
 function tvFirstControl(root) {
+  // Prefer the center Play/Pause button (or error Back/Retry) over the corner Back button.
+  if (root) {
+    const primary = root.querySelector('.main-play-pause-btn, .player-error-btn.retry, .player-error-btn.close');
+    if (primary) {
+      const r = primary.getBoundingClientRect();
+      if (r.width > 4 && r.height > 4) return primary;
+    }
+  }
   const ctrls = tvVisibleControls(root);
   return ctrls.length ? ctrls[0].el : null;
 }
@@ -493,6 +511,18 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   useEffect(() => {
     titleUnavailableRef.current = titleUnavailable;
   }, [titleUnavailable]);
+
+  // On TV, when an error or unavailable overlay replaces the video, move focus
+  // straight onto Retry / Back (and close stray menus) so the user isn't stuck.
+  useEffect(() => {
+    if (!titleUnavailable && !streamError) return undefined;
+    if (!document.documentElement.classList.contains('tv-mode')) return undefined;
+    const t = setTimeout(() => {
+      const btn = document.querySelector('.pro-player-root .player-error-btn.retry, .pro-player-root .player-error-btn.close');
+      if (btn && typeof btn.focus === 'function') btn.focus({ preventScroll: true });
+    }, 50);
+    return () => clearTimeout(t);
+  }, [titleUnavailable, streamError]);
 
   // Which episode of a series is on screen (online shows override it with
   // the ?se=&ep= pair, local series carry it on the episode itself).
@@ -2197,29 +2227,56 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     const handleKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || showOnlineSubModal) return;
 
-      // Remote/browser Back keys: LG webOS (461) and Samsung Tizen (10009)
-      // report no useful e.key, only these codes.
+      // Remote/browser Back + Android TV DPAD keyCode normalization:
+      // MiTV / Fire TV / webOS (461) / Tizen (10009) often report keyCode 19-23,
+      // 66, or 4 with no useful e.key ("Unidentified").
+      const kc = e.keyCode;
       const isBackKey = e.key === 'Escape' || e.key === 'Back' || e.key === 'BrowserBack' ||
-        e.key === 'GoBack' || e.keyCode === 461 || e.keyCode === 10009;
-      const key = isBackKey ? 'escape' : e.key.toLowerCase();
+        e.key === 'GoBack' || kc === 4 || kc === 461 || kc === 10009;
+      let key = isBackKey ? 'escape' : (e.key || '').toLowerCase();
+      if (!isBackKey) {
+        if (key === 'up' || kc === 19) key = 'arrowup';
+        else if (key === 'down' || kc === 20) key = 'arrowdown';
+        else if (key === 'left' || kc === 21) key = 'arrowleft';
+        else if (key === 'right' || kc === 22) key = 'arrowright';
+        else if (key === 'ok' || key === 'center' || key === 'select' || kc === 23 || kc === 66) key = 'enter';
+      }
 
       // ---- TV remote: reach the player chrome with the D-pad --------------
       // tv.js hands every key to the player while it is mounted, so focus
       // navigation for the player's own buttons lives here: Down with nothing
-      // focused reveals the controls and focuses the first one; arrows then
-      // move between visible controls; Enter activates a focused control
-      // natively; Back/Escape closes the open menu, else releases focus, else
-      // falls through to the normal close-player handler.
+      // focused reveals the controls and focuses Play/Pause (or inside an open
+      // menu); arrows move between visible controls (trapped inside any open
+      // menu); Enter/DPAD_CENTER clicks the focused control; Back/Escape closes
+      // the open menu, else releases focus, else closes the player.
       if (document.documentElement.classList.contains('tv-mode')) {
         const pr = document.querySelector('.pro-player-root');
         if (pr) {
           const ae = document.activeElement;
+          const openMenu = [...pr.querySelectorAll('.floating-menu')].find((m) => {
+            const r = m.getBoundingClientRect();
+            return r.width > 4 && r.height > 4 && getComputedStyle(m).visibility !== 'hidden' && getComputedStyle(m).display !== 'none';
+          });
           const onControl = !!(ae && ae !== document.body && pr.contains(ae) && ae.closest(TV_CTRL_SEL));
           const tvDir = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
           if (key === 'escape') {
             if (menusOpenRef.current) { e.preventDefault(); closeAllMenus(); return; }
             if (onControl) { e.preventDefault(); ae.blur(); triggerShowControls(); return; }
             // nothing focused: fall through to the normal close-player handler
+          } else if (openMenu && tvDir) {
+            e.preventDefault();
+            triggerShowControls();
+            if (!openMenu.contains(ae)) {
+              const firstOpt = tvVisibleControls(pr)[0]?.el;
+              if (firstOpt) firstOpt.focus({ preventScroll: true });
+            } else {
+              const next = tvNextControl(pr, ae, tvDir[0], tvDir[1]);
+              if (next) {
+                next.focus({ preventScroll: true });
+                next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+              }
+            }
+            return;
           } else if (onControl) {
             if (tvDir) {
               e.preventDefault();
@@ -2233,7 +2290,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
             }
             if (key === 'enter' || key === ' ' || key === 'select') {
               const tag = (ae.tagName || '').toUpperCase();
-              if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return; // native click
+              if ((tag === 'BUTTON' || tag === 'A') && kc !== 23 && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) return; // native click
               e.preventDefault();
               ae.click();
               return;

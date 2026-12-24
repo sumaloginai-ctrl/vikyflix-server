@@ -221,33 +221,58 @@ export default function SearchModal({
         return;
       }
       // ---- TV remote: on-screen keyboard + results navigation --------------
+      const k = e.key;
+      const kc = e.keyCode;
+      const isRight = k === 'ArrowRight' || k === 'Right' || kc === 22;
+      const isLeft = k === 'ArrowLeft' || k === 'Left' || kc === 21;
+      const isDown = k === 'ArrowDown' || k === 'Down' || kc === 20;
+      const isUp = k === 'ArrowUp' || k === 'Up' || kc === 19;
+      const isEnter = k === 'Enter' || k === ' ' || k === 'Spacebar' || k === 'Select' || k === 'OK' || k === 'Center' || kc === 23 || kc === 66;
+      const isBack = k === 'Escape' || k === 'Back' || k === 'GoBack' || k === 'BrowserBack' || kc === 4 || kc === 461 || kc === 10009;
+      if (isBack) {
+        e.preventDefault();
+        onClose();
+        return;
+      }
       if (tvMode && tvPane === 'kbd') {
         const rows = TV_KBD_ROWS;
         const cur = rows[tvFocus.row] || rows[0];
-        if (e.key === 'ArrowRight') { e.preventDefault(); setTvFocus((f) => ({ row: f.row, col: Math.min(cur.length - 1, f.col + 1) })); return; }
-        if (e.key === 'ArrowLeft') { e.preventDefault(); setTvFocus((f) => ({ row: f.row, col: Math.max(0, f.col - 1) })); return; }
-        if (e.key === 'ArrowDown') {
+        if (isRight) {
           e.preventDefault();
-          if (tvFocus.row >= rows.length - 1) { setTvPane('results'); return; }
+          if (tvFocus.col >= cur.length - 1 && results.length > 0) { setTvPane('results'); return; }
+          setTvFocus((f) => ({ row: f.row, col: Math.min(cur.length - 1, f.col + 1) }));
+          return;
+        }
+        if (isLeft) { e.preventDefault(); setTvFocus((f) => ({ row: f.row, col: Math.max(0, f.col - 1) })); return; }
+        if (isDown) {
+          e.preventDefault();
+          if (tvFocus.row >= rows.length - 1) {
+            if (results.length > 0) setTvPane('results');
+            return;
+          }
           const nextRow = rows[tvFocus.row + 1];
           setTvFocus((f) => ({ row: f.row + 1, col: Math.min(nextRow.length - 1, f.col) }));
           return;
         }
-        if (e.key === 'ArrowUp') {
+        if (isUp) {
           e.preventDefault();
-          if (tvFocus.row <= 0) { setTvPane('results'); return; }
+          if (tvFocus.row <= 0) {
+            if (results.length > 0) setTvPane('results');
+            return;
+          }
           const prevRow = rows[tvFocus.row - 1];
           setTvFocus((f) => ({ row: f.row - 1, col: Math.min(prevRow.length - 1, f.col) }));
           return;
         }
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pressTvKey(cur[tvFocus.col] || 'A'); return; }
+        if (isEnter) { e.preventDefault(); pressTvKey(cur[tvFocus.col] || 'A'); return; }
         return;
       }
       if (tvMode && tvPane === 'results') {
-        if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex(i => Math.min(i + 1, Math.max(0, results.length - 1))); return; }
-        if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIndex(i => Math.max(i - 1, 0)); return; }
-        if (e.key === 'ArrowLeft') { e.preventDefault(); setTvPane('kbd'); return; }
-        if (e.key === 'Enter' && results.length) { e.preventDefault(); openItem(results[activeIndex]); return; }
+        if (results.length === 0) { setTvPane('kbd'); return; }
+        if (isDown) { e.preventDefault(); setActiveIndex(i => Math.min(i + 1, Math.max(0, results.length - 1))); return; }
+        if (isUp) { e.preventDefault(); setActiveIndex(i => Math.max(i - 1, 0)); return; }
+        if (isLeft) { e.preventDefault(); setTvPane('kbd'); return; }
+        if (isEnter) { e.preventDefault(); openItem(results[activeIndex]); return; }
         return;
       }
       if (e.key === 'ArrowDown') {
@@ -264,6 +289,11 @@ export default function SearchModal({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, results, activeIndex, openItem, onClose, tvMode, tvPane, tvFocus, pressTvKey]);
+
+  useEffect(() => {
+    if (!tvMode || tvPane !== 'results') return;
+    if (results.length === 0) setTvPane('kbd');
+  }, [tvMode, tvPane, results.length]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector('.sr-item.is-active');

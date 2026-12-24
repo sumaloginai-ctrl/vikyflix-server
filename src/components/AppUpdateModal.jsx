@@ -32,6 +32,20 @@ export default function AppUpdateModal({
   };
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
+  // Allow Escape / remote Back to dismiss the update modal when not actively
+  // downloading, so TV users are never trapped inside it.
+  useEffect(() => {
+    if (!updateInfo) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !busyRef.current) {
+        e.preventDefault();
+        if (onClose) onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [updateInfo, onClose]);
+
   if (!updateInfo) return null;
 
   // Installer-handoff reporting lives ONLY here, called from the user's Update
@@ -227,18 +241,18 @@ export default function AppUpdateModal({
           onClick={onClose}
           style={{
             position: 'absolute',
-            top: '16px',
-            right: '16px',
+            top: '12px',
+            right: '12px',
             background: 'rgba(255,255,255,0.1)',
             border: 'none',
             borderRadius: '50%',
-            width: '32px',
-            height: '32px',
+            width: '44px',
+            height: '44px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             cursor: 'pointer',
-            color: '#aaa'
+            color: '#e2e8f0'
           }}
           aria-label="Close"
         >
@@ -314,16 +328,7 @@ export default function AppUpdateModal({
                 justifyContent: 'center',
                 gap: '8px',
                 boxShadow: '0 6px 20px rgba(229, 9, 20, 0.4)',
-                outline: 'none',
                 transition: 'all 0.2s ease'
-              }}
-              onFocus={(e) => {
-                e.currentTarget.style.outline = '3px solid #ffcc00';
-                e.currentTarget.style.transform = 'scale(1.03)';
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.outline = 'none';
-                e.currentTarget.style.transform = 'scale(1)';
               }}
             >
               {isUpdating ? (
@@ -353,16 +358,7 @@ export default function AppUpdateModal({
                 fontWeight: 600,
                 fontSize: '0.86rem',
                 cursor: 'pointer',
-                outline: 'none',
                 transition: 'color 0.2s ease'
-              }}
-              onFocus={(e) => {
-                e.currentTarget.style.outline = '3px solid #ffcc00';
-                e.currentTarget.style.transform = 'scale(1.03)';
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.outline = 'none';
-                e.currentTarget.style.transform = 'scale(1)';
               }}
             >
               Later

@@ -668,8 +668,8 @@ export default function App() {
     }
     if (showUpdateModal) { setShowUpdateModal(false); return true; }
     if (isCwSyncOpen) { setIsCwSyncOpen(false); return true; }
-    if (selectedMovieForDetails) { setSelectedMovieForDetails(null); return true; }
-    if (selectedSeriesForDetails) { setSelectedSeriesForDetails(null); return true; }
+    if (selectedMovieForDetails) { setSelectedMovieForDetails(null); restoreDetailFocus(); return true; }
+    if (selectedSeriesForDetails) { setSelectedSeriesForDetails(null); restoreDetailFocus(); return true; }
     if (isSearchOpen) { setIsSearchOpen(false); return true; }
     // A sheet inside the Downloads view (picker / offline player) or the
     // History clear-confirm closes first; only a bare screen closes itself here.
@@ -678,7 +678,7 @@ export default function App() {
     if (isDownloadsOpen) { setIsDownloadsOpen(false); setDownloadTarget(null); return true; }
     if (activeTab !== 'home') { setActiveTab('home'); return true; }
     return false;
-  }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, isHistoryOpen, isDownloadsOpen, activeTab]);
+  }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, isHistoryOpen, isDownloadsOpen, activeTab, restoreDetailFocus]);
 
   useEffect(() => {
     let listenerPromise = null;
@@ -2172,6 +2172,15 @@ function _isExcludedItemImpl(t) {
                       <div 
                         key={movie.id} 
                         className="continue-card"
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`Resume ${formatCleanTitle(movie.title)}`}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleResumeWatch(movie);
+                          }
+                        }}
                         onClick={() => handleResumeWatch(movie)}
                       >
                         <div className="continue-card-media">
@@ -2473,6 +2482,15 @@ function _isExcludedItemImpl(t) {
                   className="universe-tile-card"
                   data-genre={genre.id}
                   style={{ background: genre.color }}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${genre.label} movies`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      navigateToAllMovies({ genre: genre.id });
+                    }
+                  }}
                   onClick={() => navigateToAllMovies({ genre: genre.id })}
                 >
                   <div className="universe-tile-top">
@@ -2533,6 +2551,15 @@ function _isExcludedItemImpl(t) {
                   data-lang={lang.name}
                   data-code={lang.code}
                   style={{ background: lang.bg }}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${lang.name} collection`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      navigateToAllMovies({ language: lang.name });
+                    }
+                  }}
                   onClick={() => navigateToAllMovies({ language: lang.name })}
                 >
                   <div className="lang-hub-top">

@@ -131,6 +131,18 @@ export default function SeriesDetailsView({
   const [epViewMode, setEpViewMode] = useState('cards'); // 'cards' | 'grid'
   const [selectedAudioVersion, setSelectedAudioVersion] = useState(0);
 
+  // When the season picker opens on TV, focus the currently active season item.
+  useEffect(() => {
+    if (!seasonMenuOpen || !document.documentElement.classList.contains('tv-mode')) return undefined;
+    const t = setTimeout(() => {
+      const target =
+        document.querySelector('.det-season-menu .det-season-item[aria-selected="true"]') ||
+        document.querySelector('.det-season-menu .det-season-item');
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+    }, 30);
+    return () => clearTimeout(t);
+  }, [seasonMenuOpen]);
+
   // Allow Escape to close the season menu or return from series details.
   useEffect(() => {
     const handleKeyDown = (e) => {
