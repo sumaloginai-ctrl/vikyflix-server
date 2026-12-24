@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 125,
-    versionName: '2.13.7',
+    versionCode: 126,
+    versionName: '2.13.8',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.13.7 — Fixed movie playback errors, faster stream startup and 1080p CDN failover, and complete Android TV overhaul with clear focus rings, smooth 1-row D-pad scrolling, Series details fix, and faster TV load.'
-      : 'MovieFlix 2.13.7 — Fixed movie playback errors, faster stream startup and 1080p CDN failover, and complete Android TV overhaul with clear focus rings, smooth 1-row D-pad scrolling, Series details fix, and faster TV load.'
+      ? 'MovieFlix TV 2.13.8 — Complete Android TV remote overhaul: raw DPAD/OK/Back keyCode support across Home, Movies, Series, Genres, Languages, Search, Details, and VideoPlayer popup/error overlays, clear white+red focus rings on every screen, modal focus trap, gutter alignment fix, and WebView focus lock.'
+      : 'MovieFlix 2.13.8 — Complete Android TV remote overhaul: raw DPAD/OK/Back keyCode support across Home, Movies, Series, Genres, Languages, Search, Details, and VideoPlayer popup/error overlays, clear white+red focus rings on every screen, modal focus trap, gutter alignment fix, and WebView focus lock.'
   });
 });
 
