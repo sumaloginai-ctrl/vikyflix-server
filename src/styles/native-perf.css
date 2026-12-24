@@ -151,14 +151,94 @@ html.tv-mode .all-movies-view *::after {
   text-shadow: none !important;
 }
 
-/* Restore the red focus ring for the card types whose ring is a box-shadow. */
+/* High-contrast TV focus ring (owner report 2026-12-25: "selection is not at
+   all showing in the tv"). Two bugs hid focus:
+     1) the TV-lite box-shadow reset above wiped focus rings across .det-page,
+        .home-hero, .hist-page and .all-movies-view while restoring only 6 home
+        card classes;
+     2) App.css drew a RED outline on the RED Play button (red-on-red = invisible).
+   A crisp WHITE inner ring + BOLD RED outer halo is unmistakably visible on
+   every surface (red Play button, dark canvas, light theme, poster artwork). */
+html.tv-mode button:focus,
+html.tv-mode a:focus,
+html.tv-mode [role="button"]:focus,
+html.tv-mode [tabindex="0"]:focus,
+html.tv-mode .det-page button:focus,
+html.tv-mode .det-page [role="button"]:focus,
+html.tv-mode .det-page [tabindex="0"]:focus,
+html.tv-mode .det-play-primary-btn:focus,
+html.tv-mode .det-watchlist-ghost-btn:focus,
+html.tv-mode .det-audio-pill:focus,
+html.tv-mode .det-sticky-back:focus,
+html.tv-mode .det-season-btn:focus,
+html.tv-mode .det-season-item:focus,
+html.tv-mode .det-season-tab-pill:focus,
+html.tv-mode .det-mode-toggle-btn:focus,
+html.tv-mode .det-rich-ep-card:focus,
+html.tv-mode .det-ep:focus,
+html.tv-mode .det-rec-card:focus,
+html.tv-mode .home-hero__actions .vf-btn:focus,
+html.tv-mode .home-shelf__see-all:focus,
+html.tv-mode .home-shelf__arrow:focus,
+html.tv-mode .vf-nav-link:focus,
+html.tv-mode .cine-dock-item:focus,
+html.tv-mode .hist-page button:focus,
+html.tv-mode .all-movies-view button:focus,
+html.tv-mode .all-movies-view [role="button"]:focus,
+html.tv-mode .universe-tile-card:focus,
+html.tv-mode .lang-hub-card:focus {
+  outline: 3px solid #ffffff !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 6px #e50914 !important;
+  z-index: 20 !important;
+}
+
+/* Cards scale slightly on TV focus so the active poster pops from across the room. */
 html.tv-mode .cine-platform-root .cine-card:focus,
 html.tv-mode .cine-platform-root .series-card:focus,
 html.tv-mode .cine-platform-root .moviebox-card:focus,
 html.tv-mode .cine-platform-root .continue-card:focus,
 html.tv-mode .cine-platform-root .movie-list-item:focus,
-html.tv-mode .cine-platform-root .top10-poster-card:focus {
-  box-shadow: 0 0 0 4px #e50914 !important;
+html.tv-mode .cine-platform-root .top10-poster-card:focus,
+html.tv-mode .det-rec-card:focus,
+html.tv-mode .det-rich-ep-card:focus {
+  /* Cards sit in normal flow inside tracks/grids; relative + z-index keeps
+     the scaled card and white/red halo above neighbouring posters. */
+  outline: 3px solid #ffffff !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 6px #e50914 !important;
+  transform: scale(1.03) !important;
+  border-radius: 12px !important;
+  position: relative !important;
+  z-index: 20 !important;
+}
+
+/* Cancel the legacy App.css inner-poster lift/gold-border on TV so the poster
+   and its rating badge stay flush inside the outer white/red focus ring. */
+html.tv-mode .cine-card:focus .cine-card-media,
+html.tv-mode .cine-card:focus-visible .cine-card-media,
+html.tv-mode .top10-poster-card:focus .top10-poster-wrap,
+html.tv-mode .top10-poster-card:focus-visible .top10-poster-wrap {
+  transform: none !important;
+  border-color: transparent !important;
+}
+
+/* Give horizontal rails breathing room so the left/top/bottom of the focus
+   ring and scaled card never clip at the edge of the track. */
+html.tv-mode .home-shelf__track,
+html.tv-mode .det-recommendations-rail {
+  padding-top: 18px !important;
+  padding-bottom: 18px !important;
+  padding-left: 20px !important;
+  padding-right: 20px !important;
+  scroll-padding-inline: 32px !important;
+}
+
+/* Hide hover-only quick-play overlays on TV so focus never looks stuck on a
+   nested circle over the card artwork. */
+html.tv-mode .cine-card-hover-overlay,
+html.tv-mode .top10-hover-overlay {
+  display: none !important;
 }
 
 /* Hero / detail art: drop the compositor filters (brightness/contrast). */

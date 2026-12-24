@@ -424,7 +424,9 @@ async function writeCatalogTextCache(text, fetchedAt) {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(CATALOG_DB_STORE, 'readwrite');
       const store = tx.objectStore(CATALOG_DB_STORE);
-      store.put({ text, fetchedAt, savedAt: Date.now() }, CATALOG_TEXT_KEY);
+      // patches = incremental deltas applied on top of this base text (see
+      // appendCatalogPatch); a fresh full sync always resets the chain.
+      store.put({ text, fetchedAt, patches: [], savedAt: Date.now() }, CATALOG_TEXT_KEY);
       store.delete('latest');                       // the object cache of older builds
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error || new Error('Could not persist catalog cache'));
@@ -434,6 +436,80 @@ async function writeCatalogTextCache(text, fetchedAt) {
   } finally {
     db.close();
   }
+}
+
+// Incremental sync (GET /api/moviebox/catalog/delta) appends its tiny compact
+// response to the cached base text instead of rewriting ~46 MB. Once the
+// chain gets long or heavy the DB copy is dropped, so the next launch does one
+// clean full sync (which also prunes dead rows).
+const CATALOG_PATCH_MAX = 24;
+const CATALOG_PATCH_MAX_CHARS = 6 * 1024 * 1024;
+
+// Returns 'ok' | 'overflow' (record dropped; next launch does a full sync) |
+// 'missing' (nothing to append to).
+async function appendCatalogPatch(deltaText, fetchedAt) {
+  const db = await openCatalogDb();
+  if (!db) return 'missing';
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(CATALOG_DB_STORE, 'readwrite');
+      const store = tx.objectStore(CATALOG_DB_STORE);
+      const getReq = store.get(CATALOG_TEXT_KEY);
+      let outcome = 'missing';
+      getReq.onerror = () => reject(getReq.error || new Error('Could not read catalog cache'));
+      getReq.onsuccess = () => {
+        const rec = getReq.result;
+        if (!rec || typeof rec.text !== 'string') { outcome = 'missing'; return; }
+        const patches = Array.isArray(rec.patches) ? rec.patches.slice() : [];
+        patches.push({ text: deltaText, fetchedAt });
+        const chars = patches.reduce((sum, p) => sum + ((p && p.text && p.text.length) || 0), 0);
+        if (patches.length > CATALOG_PATCH_MAX || chars > CATALOG_PATCH_MAX_CHARS) {
+          store.delete(CATALOG_TEXT_KEY);
+          outcome = 'overflow';
+          return;
+        }
+        // Keep the base's `fetchedAt`: the replay below advances the cursor
+        // via the patches themselves, so a broken chain rewinds to the last
+        // patch that actually applied instead of trusting the newest stamp.
+        store.put({ ...rec, patches, savedAt: Date.now() }, CATALOG_TEXT_KEY);
+        outcome = 'ok';
+      };
+      tx.oncomplete = () => resolve(outcome);
+      tx.onerror = () => reject(tx.error || new Error('Could not persist catalog patch'));
+      tx.onabort = () => reject(tx.error || new Error('Catalog patch write aborted'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Fold a delta into a catalog list: changed rows replace in place, removed ids
+// drop out, and rows this device has never seen go to the front (the server
+// returns them in its recency order).
+function applyCatalogDelta(list, changedMovies, removedIds) {
+  const previous = Array.isArray(list) ? list : [];
+  const changed = (Array.isArray(changedMovies) ? changedMovies : []).filter(Boolean);
+  const changedById = new Map(changed.map((m) => [String(m.id), m]));
+  const removed = new Set((Array.isArray(removedIds) ? removedIds : []).map(String));
+  // Present in `changed` wins over a stale removal tombstone.
+  for (const id of changedById.keys()) removed.delete(id);
+  const prevIds = new Set();
+  const next = [];
+  for (const m of previous) {
+    const id = String(m.id);
+    prevIds.add(id);
+    if (removed.has(id)) continue;
+    next.push(changedById.get(id) || m);
+  }
+  const fresh = [];
+  for (const m of changed) {
+    if (!prevIds.has(String(m.id))) fresh.push(m);
+  }
+  return {
+    list: fresh.length ? [...fresh, ...next] : next,
+    added: fresh.length,
+    changed: changed.length
+  };
 }
 
 // Instant-boot snapshot kept in localStorage; the full catalog lives in
@@ -523,7 +599,28 @@ export default function App() {
   const [playerMinimized, setPlayerMinimized] = useState(false);
 
   // Instant scroll-to-top details navigation
+  const lastFocusedBeforeDetailRef = useRef(null);
+  const restoreDetailFocus = useCallback(() => {
+    if (!document.documentElement.classList.contains('tv-mode')) return;
+    setTimeout(() => {
+      const prev = lastFocusedBeforeDetailRef.current;
+      lastFocusedBeforeDetailRef.current = null;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus({ preventScroll: true });
+        prev.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+        return;
+      }
+      const fallback =
+        document.querySelector('.home-hero__actions .vf-btn.primary') ||
+        document.querySelector('.home-shelf .cine-card, .home-shelf .top10-poster-card');
+      if (fallback && typeof fallback.focus === 'function') fallback.focus({ preventScroll: true });
+    }, 60);
+  }, []);
+
   const handleOpenMovieDetails = useCallback((m) => {
+    if (document.activeElement && document.activeElement !== document.body) {
+      lastFocusedBeforeDetailRef.current = document.activeElement;
+    }
     setSelectedSeriesForDetails(null);
     setSelectedMovieForDetails(m);
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -532,6 +629,9 @@ export default function App() {
   }, []);
 
   const handleOpenSeriesDetails = useCallback((show) => {
+    if (document.activeElement && document.activeElement !== document.body) {
+      lastFocusedBeforeDetailRef.current = document.activeElement;
+    }
     setSelectedMovieForDetails(null);
     setSelectedSeriesForDetails(show);
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -944,6 +1044,8 @@ export default function App() {
   const onlineTitlesRef = useRef(onlineTitles);
   useEffect(() => { onlineTitlesRef.current = onlineTitles; }, [onlineTitles]);
   const catalogHydratedRef = useRef(false);      // full live catalog loaded this session?
+  const catalogTextCacheRef = useRef(false);     // IndexedDB base text exists (delta patches can append)
+  const catalogCacheRepairRef = useRef(false);   // cached text replay broke: force a full sync now
   const catalogFetchInFlightRef = useRef(false);
   const catalogPageOnlyRef = useRef(false);      // only the cold-start first page is showing
   useEffect(() => {
@@ -958,7 +1060,7 @@ export default function App() {
     try {
       // Already hydrated this session? Poll the tiny metadata probe first and
       // skip the multi-megabyte download when nothing changed server-side.
-      if (!force && catalogHydratedRef.current) {
+      if (!force && catalogHydratedRef.current && !catalogCacheRepairRef.current) {
         try {
           const metaCtrl = new AbortController();
           const metaTimer = setTimeout(() => metaCtrl.abort(), 5000);
@@ -1030,6 +1132,77 @@ export default function App() {
         }
       };
 
+      // Incremental sync: when this device already holds the full catalog, ask
+      // for only the rows that changed since its stamp instead of pulling the
+      // whole ~20 MB gzipped catalog through the tunnel again. Falls through
+      // to the full download below when the server has no delta history (just
+      // restarted, or client older than its journal), when the route is
+      // missing (older server), or when the merge cannot be applied.
+      if (!force && catalogTextCacheRef.current && catalogHydratedRef.current && syncedAt > 0 && onlineTitlesRef.current.length > 0) {
+        for (const { base } of candidates) {
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 30000);
+            let res;
+            try {
+              res = await fetch(`${base}/delta?since=${encodeURIComponent(syncedAt)}&compact=1`, { signal: ctrl.signal, cache: 'no-store' });
+            } finally {
+              clearTimeout(timer);
+            }
+            if (!res.ok) continue;
+            const text = await res.text();
+            const data = parseCatalogText(text);
+            if (!data) continue;                      // old server / SPA HTML
+            if (data.full === true) break;            // clean full sync below
+            if (data.delta !== 1) continue;
+            const incomingAt = Date.parse(data.fetchedAt || '') || 0;
+            if (!incomingAt) continue;
+            if (data.unchanged === true) {
+              try { localStorage.setItem(CATALOG_STAMP_KEY, String(incomingAt)); } catch (e) {}
+              return true;
+            }
+            if (!Array.isArray(data.movies)) continue;
+            const merged = applyCatalogDelta(onlineTitlesRef.current, data.movies, data.removed);
+            if (!merged.list.length) break;
+            onlineTitlesRef.current = merged.list;
+            catalogHydratedRef.current = true;
+            catalogCacheRepairRef.current = false;
+            catalogPageOnlyRef.current = false;
+            setOnlineTitles(merged.list);
+            setCatalogScope('full');
+            if (merged.added > 0) {
+              setCatalogUpdateToast(`✨ ${merged.added} new title${merged.added > 1 ? 's' : ''} added!`);
+              setTimeout(() => setCatalogUpdateToast(null), 6000);
+            }
+            // Persist as a small patch on top of the cached base text. Awaited
+            // so a failed write stops the chain (the cached base + earlier
+            // patches still replay to the previous version; never append a
+            // later patch past a gap). If the chain is full the DB copy is
+            // dropped so the next launch does one clean full sync.
+            try {
+              const outcome = await appendCatalogPatch(text, incomingAt);
+              if (outcome !== 'ok') {
+                catalogTextCacheRef.current = false;
+                if (outcome === 'overflow') console.warn('[CatalogSync] Patch chain full; next launch refreshes the catalog copy.');
+                else console.warn('[CatalogSync] Catalog base missing; next sync refreshes the catalog copy.');
+              }
+            } catch (err) {
+              catalogTextCacheRef.current = false;
+              console.warn('[CatalogSync] Could not persist catalog patch:', err);
+            }
+            try { localStorage.setItem(CATALOG_STAMP_KEY, String(incomingAt)); } catch (e) {}
+            try {
+              localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(buildCatalogBootCache(merged.list)));
+            } catch (e) {
+              console.warn('[CatalogSync] Boot cache too large; IndexedDB copy is authoritative.');
+            }
+            return true;
+          } catch (err) {
+            // Try the next tier, then the full download below.
+          }
+        }
+      }
+
       // Cold install (nothing cached on this device yet): paint from the
       // newest few thousand titles as soon as the first server that answers
       // is in, then carry on for the whole catalog below. The page is neither
@@ -1043,6 +1216,22 @@ export default function App() {
             const list = Array.isArray(page?.movies) ? page.movies : [];
             if (!list.length) continue;
             onlineTitlesRef.current = list;
+            // On TV, the boot limit (3000) IS the TV catalog limit — finish
+            // right here instead of downloading the same 3000 rows twice.
+            if (isTvDevice) {
+              const incomingAt = Date.parse(page?.fetchedAt || '') || 0;
+              catalogHydratedRef.current = true;
+              catalogPageOnlyRef.current = false;
+              setCatalogScope('full');
+              setOnlineTitles(list);
+              if (incomingAt) {
+                try { localStorage.setItem(CATALOG_STAMP_KEY, String(incomingAt)); } catch (e) {}
+              }
+              try {
+                localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(buildCatalogBootCache(list)));
+              } catch (e) {}
+              return true;
+            }
             catalogPageOnlyRef.current = true;
             setCatalogScope('partial');
             setOnlineTitles(list);
@@ -1084,12 +1273,20 @@ export default function App() {
           setOnlineTitles(list);
           onlineTitlesRef.current = list;
           catalogHydratedRef.current = true;
+          catalogCacheRepairRef.current = false;
           catalogPageOnlyRef.current = false;
           setCatalogScope('full');
           // Keep the catalog in IndexedDB as text (not localStorage's small
           // quota) so future cold starts can meta-check and avoid
-          // re-downloading it.
-          writeCatalogTextCache(text, incomingAt).catch((err) => console.warn('[CatalogSync] Could not persist catalog cache:', err));
+          // re-downloading it. Awaited so a failed/refused write disables
+          // appending patches onto a stale base record.
+          try {
+            const ok = await writeCatalogTextCache(text, incomingAt);
+            catalogTextCacheRef.current = !!ok;
+          } catch (err) {
+            catalogTextCacheRef.current = false;
+            console.warn('[CatalogSync] Could not persist catalog cache:', err);
+          }
           // Stamp FIRST and independently: if the boot-cache write ever hits
           // a storage quota, sync state must still advance.
           try { localStorage.setItem(CATALOG_STAMP_KEY, String(incomingAt || Date.now())); } catch (e) {}
@@ -1132,7 +1329,36 @@ export default function App() {
         const cachedText = await readCatalogTextCache();
         if (!cancelled && cachedText) {
           const fromText = parseCatalogText(cachedText.text);
-          if (Array.isArray(fromText?.movies) && fromText.movies.length) cachedList = fromText.movies;
+          if (Array.isArray(fromText?.movies) && fromText.movies.length) {
+            let list = fromText.movies;
+            let effectiveAt = Date.parse(cachedText.fetchedAt || fromText.fetchedAt || '') || 0;
+            let replayOk = true;
+            // Replay the incremental patches appended since the base text was
+            // written. A broken/foreign patch stops the replay at the last
+            // good state (never drops the base cache) and disables appending
+            // so the next sync rewrites a clean base instead of stacking more
+            // patches behind the unreadable one.
+            for (const patch of (Array.isArray(cachedText.patches) ? cachedText.patches : [])) {
+              const decoded = typeof patch?.text === 'string' ? parseCatalogText(patch.text) : null;
+              if (!decoded || decoded.delta !== 1 || !Array.isArray(decoded.movies)) {
+                replayOk = false;
+                break;
+              }
+              list = applyCatalogDelta(list, decoded.movies, decoded.removed).list;
+              effectiveAt = Math.max(effectiveAt, Date.parse(patch.fetchedAt || decoded.fetchedAt || '') || 0);
+            }
+            // (fall through to the legacy object cache below)
+            cachedList = list;
+            catalogTextCacheRef.current = replayOk;
+            catalogCacheRepairRef.current = !replayOk;
+            // The sync cursor must match the data actually loaded — a stamp
+            // that ran ahead of a failed cache write (app killed, quota, patch
+            // chain dropped) would ask the delta for changes this copy never
+            // received. Rewinding it makes the next delta self-heal.
+            if (effectiveAt && effectiveAt !== readCatalogSyncedAt()) {
+              try { localStorage.setItem(CATALOG_STAMP_KEY, String(effectiveAt)); } catch (e) {}
+            }
+          }
         }
         if (!cancelled && !cachedList) {
           // Once, for installs whose cache was written by an older build.
@@ -1872,7 +2098,8 @@ function _isExcludedItemImpl(t) {
             series={selectedSeriesForDetails}
             onBack={() => {
               setSelectedSeriesForDetails(null);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              restoreDetailFocus();
+              window.scrollTo({ top: 0, behavior: IS_TV ? 'auto' : 'smooth' });
             }}
             onPlayEpisode={handlePlayEpisode}
             isWatchlist={watchlist.includes(selectedSeriesForDetails.id)}
@@ -1880,7 +2107,7 @@ function _isExcludedItemImpl(t) {
             allSeries={allCatalogSeries}
             onSelectSeries={(show) => {
               setSelectedSeriesForDetails(show);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              window.scrollTo({ top: 0, behavior: IS_TV ? 'auto' : 'smooth' });
             }}
           />
         ) : selectedMovieForDetails ? (
@@ -1892,7 +2119,8 @@ function _isExcludedItemImpl(t) {
             movie={selectedMovieForDetails}
             onClose={() => {
               setSelectedMovieForDetails(null);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              restoreDetailFocus();
+              window.scrollTo({ top: 0, behavior: IS_TV ? 'auto' : 'smooth' });
             }}
             onPlay={handlePlayAnyMedia}
             isWatchlist={watchlist.includes(selectedMovieForDetails.id)}
@@ -1905,7 +2133,7 @@ function _isExcludedItemImpl(t) {
             allMovies={allCatalogMovies}
             onSelectMovie={(m) => {
               setSelectedMovieForDetails(m);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              window.scrollTo({ top: 0, behavior: IS_TV ? 'auto' : 'smooth' });
             }}
             resumePercent={
               continueWatchingList.find((x) => x.id === selectedMovieForDetails.id)?.watchPct ?? null

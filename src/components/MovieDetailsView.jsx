@@ -41,11 +41,18 @@ export default function MovieDetailsView({
 }) {
   const [selectedAudioVersion, setSelectedAudioVersion] = useState(0);
 
-  // Instantly scroll to top when opening or switching movies
+  // Instantly scroll to top when opening or switching movies, and on TV move
+  // focus straight onto Play so the user always sees where the cursor is.
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     if (document.documentElement) document.documentElement.scrollTop = 0;
     if (document.body) document.body.scrollTop = 0;
+    if (!document.documentElement.classList.contains('tv-mode')) return undefined;
+    const t = setTimeout(() => {
+      const btn = document.querySelector('.det-page .det-play-primary-btn');
+      if (btn && typeof btn.focus === 'function') btn.focus({ preventScroll: true });
+    }, 60);
+    return () => clearTimeout(t);
   }, [movie?.id]);
 
   useEffect(() => {
@@ -336,7 +343,14 @@ export default function MovieDetailsView({
                     className="det-rec-card"
                     onClick={() => {
                       onSelectMovie(rec);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: document.documentElement.classList.contains('tv-mode') ? 'auto' : 'smooth' });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectMovie(rec);
+                        window.scrollTo({ top: 0, behavior: document.documentElement.classList.contains('tv-mode') ? 'auto' : 'smooth' });
+                      }
                     }}
                     role="button"
                     tabIndex={0}

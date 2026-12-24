@@ -9,7 +9,7 @@ import { API_BASE } from '../config';
  * clients (especially the Android WebView) to re-request artwork that may have
  * been cached as a fallback placeholder during an upstream hiccup.
  */
-const POSTER_CACHE_VERSION = '3';
+const POSTER_CACHE_VERSION = '4';
 
 function withPosterVersion(url) {
   if (!url || typeof url !== 'string') return url;
@@ -32,10 +32,13 @@ export function getMediaPoster(item) {
     item.subjectId
   );
 
-  // 1. MovieBox online item: ALWAYS route through server's dedicated caching proxy
+  // 1. MovieBox online item: ALWAYS route through server's dedicated caching
+  // proxy. The .jpg suffix is what lets Cloudflare's default cache (which keys
+  // on static file extensions) store the thumbnail at the edge; without it
+  // every poster crossed the home tunnel.
   if (isOnline && (item.id || item.subjectId)) {
     const mbId = item.id ? String(item.id) : `mb_${item.subjectId}`;
-    return withPosterVersion(`${API_BASE}/api/moviebox/poster/${mbId}`);
+    return withPosterVersion(`${API_BASE}/api/moviebox/poster/${mbId}.jpg`);
   }
 
   // 2. Direct poster properties for local items
@@ -90,10 +93,10 @@ export function getMediaBackdrop(item) {
     item.subjectId
   );
 
-  // 1. MovieBox online item: check dedicated backdrop proxy
+  // 1. MovieBox online item: check dedicated backdrop proxy (.jpg for edge caching)
   if (isOnline && (item.id || item.subjectId)) {
     const mbId = item.id ? String(item.id) : `mb_${item.subjectId}`;
-    return withPosterVersion(`${API_BASE}/api/moviebox/backdrop/${mbId}`);
+    return withPosterVersion(`${API_BASE}/api/moviebox/backdrop/${mbId}.jpg`);
   }
 
   // 2. Local or direct backdrop property

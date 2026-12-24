@@ -38,7 +38,8 @@ export function expandCompactCatalog(data) {
     const id = `mb_${r[0]}`;
     const flags = r[16] | 0;
     const series = (flags & FLAG_SERIES) !== 0;
-    const posterPath = `/api/moviebox/poster/${id}`;
+    // .jpg suffix lets Cloudflare's default cache store thumbnails at the edge.
+    const posterPath = `/api/moviebox/poster/${id}.jpg`;
     const duration = r[6];
     const av = r[15];
     // A null in an optional scalar slot means "no value" — restore it as
@@ -60,7 +61,7 @@ export function expandCompactCatalog(data) {
       posterUrl: r[8] === null ? undefined : u[r[8][0]] + r[8][1],
       backdrop: (flags & FLAG_NO_BACKDROP_KEY)
         ? undefined
-        : ((flags & FLAG_BACKDROP_IS_POSTER) ? posterPath : `/api/moviebox/backdrop/${id}`),
+        : ((flags & FLAG_BACKDROP_IS_POSTER) ? posterPath : `/api/moviebox/backdrop/${id}.jpg`),
       backdropUrl: r[9] === null ? undefined : u[r[9][0]] + r[9][1],
       subjectType: series ? 2 : 1,
       videoUrl: null,
@@ -87,6 +88,11 @@ export function expandCompactCatalog(data) {
     fetchedAt: data.fetchedAt,
     total: data.total,
     ...(data.limited ? { limited: true } : {}),
+    // Incremental catalog responses (GET /api/moviebox/catalog/delta) reuse
+    // the compact row format and add these two markers; normal catalogs never
+    // carry them, so the decoded shape for /catalog is unchanged.
+    ...(data.delta ? { delta: 1 } : {}),
+    ...(Array.isArray(data.removed) ? { removed: data.removed } : {}),
     movies,
   };
 }

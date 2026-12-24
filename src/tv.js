@@ -62,45 +62,82 @@ const FOCUSABLE = [
   '.series-card',
   '.movie-list-item',
   '.continue-card',
+  '.top10-poster-card',
+  '.det-rec-card',
+  '.det-rich-ep-card',
+  '.det-ep',
   '.ep-num-btn',
   '.universe-tile-card',
   '.lang-hub-card',
+  '.hist-card',
   '.vf-nav-link',
   '.cine-dock-item',
   '.hub-filter-btn',
   '.menu-option'
 ].join(', ');
 
-function isVisible(el) {
+// Hidden hover-overlay quick-play buttons nested inside clickable cards steal
+// D-pad presses (ArrowDown bounced between card and its own hidden button,
+// taking 3+ presses per shelf). On TV, pressing OK on a card opens details
+// where the Play button is immediately auto-focused.
+const TV_SKIP_SELECTOR = '.cine-card-play-btn, .top10-quick-play, .det-rec-play-pill, .det-rich-ep-play-overlay, .det-rich-ep-action-btn, .home-hero__rail-item';
+
+const ROW_CONTAINER_SELECTOR = '.home-shelf, .det-recommendations-rail, .home-hero__actions, .det-cta-actions-row, .det-audio-pills-row, .det-seasons-bar';
+const HORIZONTAL_RAIL_SELECTOR = '.home-shelf__track, .det-recommendations-rail, .det-audio-pills-row, .det-seasons-bar';
+
+function shouldSkipForTv(el) {
+  if (!el || !el.isConnected) return true;
+  if (el.matches && el.matches(TV_SKIP_SELECTOR)) return true;
+  if (el.closest && el.closest('[aria-hidden="true"], .cine-card-hover-overlay, .top10-hover-overlay')) return true;
+  return false;
+}
+
+function isRendered(el) {
+  if (shouldSkipForTv(el)) return false;
   const r = el.getBoundingClientRect();
   if (r.width <= 2 || r.height <= 2) return false;
-  if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth) return false;
   const cs = getComputedStyle(el);
-  return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity || '1') > 0.05;
+  if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity || '1') <= 0.05) return false;
+  return true;
+}
+
+function isVisible(el) {
+  if (!isRendered(el)) return false;
+  const r = el.getBoundingClientRect();
+  return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
 }
 
 function center(r) {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
+function collectCandidates() {
+  return [...document.querySelectorAll(FOCUSABLE)].filter(isRendered).map((el) => {
+    if (!el.hasAttribute('tabindex') && el.tabIndex < 0) el.setAttribute('tabindex', '-1');
+    return el;
+  });
+}
+
 /** Pick the best candidate strictly in the given direction from `cur`. */
-function nearestInDirection(cur, candidates, dx, dy) {
+function nearestInDirection(cur, candidates, dx, dy, preferVertical = false) {
   const from = center(cur);
   let best = null;
   let bestScore = Infinity;
   for (const el of candidates) {
     if (!el.isConnected) continue;
     const r = el.getBoundingClientRect();
+    if (r.width <= 2 || r.height <= 2) continue;
     const c = center(r);
     const ddx = c.x - from.x;
     const ddy = c.y - from.y;
-    // must be genuinely in the direction (allow small perpendicular jitter)
     const primary = dx !== 0 ? ddx * dx : ddy * dy;
     const cross = dx !== 0 ? Math.abs(ddy) : Math.abs(ddx);
-    if (dx !== 0 && Math.sign(ddx) !== dx) continue;
-    if (dy !== 0 && Math.sign(ddy) !== dy) continue;
-    if (primary < 4 && cross < 4) continue; // same element
-    const score = Math.sqrt(primary) + cross * 2.2;
+    if (primary < 6) continue;
+    // For vertical navigation, prefer the next row directly below/above over
+    // a far-away element diagonally aligned.
+    const score = preferVertical
+      ? primary * 1.4 + cross * 0.85
+      : Math.sqrt(primary) + cross * 2.2;
     if (score < bestScore) {
       bestScore = score;
       best = el;
@@ -109,23 +146,66 @@ function nearestInDirection(cur, candidates, dx, dy) {
   return best;
 }
 
-/** Focus `el` and scroll it into a comfortable on-screen position:
- *  centered inside its horizontal shelf row, and vertically clear of the
- *  sticky header (top) and the mobile dock (bottom). */
-function focusAndReveal(el, instant) {
+/** Pick the card inside `items` whose horizontal center is closest to `targetX`. */
+function closestByX(items, targetX) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const el of items) {
+    if (!isRendered(el)) continue;
+    const r = el.getBoundingClientRect();
+    const d = Math.abs((r.left + r.width / 2) - targetX);
+    if (d < bestDist) {
+      bestDist = d;
+      best = el;
+    }
+  }
+  return best;
+}
+
+/** Ordered vertical zones on Home so 1 ArrowDown = exactly 1 shelf row. */
+function getHomeZones() {
+  const zones = [];
+  const nav = document.querySelector('.vf-nav');
+  if (nav) {
+    const items = [...nav.querySelectorAll('a[href], button:not([disabled]), .vf-nav-link')].filter(isRendered);
+    if (items.length) zones.push({ el: nav, items });
+  }
+  const heroActions = document.querySelector('.home-hero__actions');
+  if (heroActions) {
+    const items = [...heroActions.querySelectorAll('button:not([disabled])')].filter(isRendered);
+    if (items.length) zones.push({ el: heroActions, items });
+  }
+  const shelves = [...document.querySelectorAll('.home-shelf')];
+  for (const shelf of shelves) {
+    const track = shelf.querySelector('.home-shelf__track') || shelf;
+    const cards = [...track.querySelectorAll('.cine-card, .series-card, .moviebox-card, .continue-card, .top10-poster-card, .movie-list-item, [tabindex="0"], button:not([disabled])')].filter(isRendered);
+    if (cards.length) zones.push({ el: shelf, items: cards });
+  }
+  return zones;
+}
+
+/** Focus `el` and scroll it cleanly into view in ONE instant pass (no smooth
+ *  scroll animations, no double layout thrash on weak TV WebViews). */
+function focusAndReveal(el) {
+  if (!el || !el.isConnected) return;
+  if (!el.hasAttribute('tabindex') && el.tabIndex < 0) el.setAttribute('tabindex', '-1');
   el.focus({ preventScroll: true });
-  // Instant scrolling on TV: animated smooth-scroll runs on the main thread in
-  // TV browsers and makes remote presses feel sluggish / out of sync.
-  el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
+  const inRail = Boolean(el.closest && el.closest(HORIZONTAL_RAIL_SELECTOR));
   const r = el.getBoundingClientRect();
-  if (r.top < 90 || r.bottom > window.innerHeight - 110) {
-    el.scrollIntoView({ block: 'center', behavior: 'auto' });
+  const needsVert = r.top < 84 || r.bottom > window.innerHeight - 96;
+  const needsHoriz = inRail && (r.left < 24 || r.right > window.innerWidth - 24);
+  if (needsVert || needsHoriz) {
+    el.scrollIntoView({
+      block: needsVert ? 'center' : 'nearest',
+      inline: inRail ? 'center' : 'nearest',
+      behavior: 'auto'
+    });
   }
 }
 
 /** Scroll the page (or the app's scrollable container, if it isn't the
  *  window) by one shelf row. Returns false when already at that edge. */
-function scrollPageBy(dy, instant) {
+function scrollPageBy(dy) {
   let node = document.activeElement?.parentElement || null;
   let scroller = null;
   while (node && node !== document.body && node !== document.documentElement) {
@@ -160,18 +240,20 @@ export function useTvNavigation() {
       try { window.dispatchEvent(new CustomEvent('movieflix:tvmode')); } catch (e) {}
     };
 
-    // Land focus on the first card shortly after boot so the user
-    // immediately sees where the remote cursor is.
+    // Land focus on the primary Play button (or first visible card) shortly
+    // after boot so the user immediately sees the remote cursor in the hero —
+    // never on the corner brand logo.
     let bootFocus = null;
     const scheduleBootFocus = () => {
       bootFocus = setTimeout(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
-        const first = [...document.querySelectorAll(FOCUSABLE)].find(isVisible);
-        if (first) {
-          if (!first.hasAttribute('tabindex') && first.tabIndex < 0) first.setAttribute('tabindex', '-1');
-          focusAndReveal(first, true);
-        }
-      }, 1400);
+        const target =
+          document.querySelector('.det-page .det-play-primary-btn') ||
+          document.querySelector('.home-hero__actions .vf-btn.primary') ||
+          [...document.querySelectorAll('.home-shelf .cine-card, .home-shelf .top10-poster-card, .home-shelf .series-card')].find(isVisible) ||
+          [...document.querySelectorAll(FOCUSABLE)].find(isVisible);
+        if (target) focusAndReveal(target);
+      }, 900);
     };
     if (tvActive) {
       html.classList.add('tv-mode');
@@ -183,7 +265,7 @@ export function useTvNavigation() {
     // held-down keys (e.repeat) are rate-limited with instant scrolling.
     let candidateCache = null;
     let candidateCacheAt = 0;
-    const CANDIDATE_TTL = 200;
+    const CANDIDATE_TTL = 250;
     let lastMoveAt = 0;
     const REPEAT_MIN_MS = 90;
 
@@ -199,10 +281,10 @@ export function useTvNavigation() {
         activateTv();
       }
 
-      // Remote Back (LG webOS 461, Samsung Tizen 10009, GoBack/BrowserBack):
-      // outside the player it must behave like the remote's Back — never leave
-      // the app. The player owns its own Back handler.
-      const isRemoteBack = e.key === 'GoBack' || e.key === 'BrowserBack' || e.keyCode === 461 || e.keyCode === 10009;
+      // Remote Back (LG webOS 461, Samsung Tizen 10009, GoBack/BrowserBack,
+      // Android Back keyCode 4): outside the player it must behave like the
+      // remote's Back — never leave the app. The player owns its own Back.
+      const isRemoteBack = e.key === 'GoBack' || e.key === 'BrowserBack' || e.keyCode === 461 || e.keyCode === 10009 || e.keyCode === 4;
       if (isRemoteBack) {
         if (document.querySelector('.pro-player-root')) return; // player handles Back
         e.preventDefault();
@@ -235,15 +317,16 @@ export function useTvNavigation() {
         return;
       }
 
-      // Enter/Space must click div-based cards. Native controls (button,
-      // a, input…) already act on these keys themselves, and card
-      // components with their own Enter handlers are bypassed by
-      // stopPropagation so the action fires exactly once.
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+      // Enter/Space/DPAD_CENTER (keyCode 23 / Select / OK) must click div-based
+      // cards (and native buttons if a TV WebView emits non-standard OK keys).
+      const isConfirm = e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' ||
+        e.key === 'Select' || e.key === 'OK' || e.key === 'Center' || e.keyCode === 23;
+      if (isConfirm) {
         const el = active;
         if (!el || el === document.body) return;
         const tag = el.tagName;
-        if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+        const isNative = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+        if (isNative && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) return;
         e.preventDefault();
         e.stopPropagation();
         el.click();
@@ -252,44 +335,85 @@ export function useTvNavigation() {
 
       if (dir) {
         if (rafPending) return;
-        // Rate-limit held-down keys: every repeat used to run a full DOM
-        // scan + smooth-scroll retarget, which made holding a direction
-        // feel like wading through mud on TVs.
         const now = Date.now();
-        if (e.repeat) {
-          if (now - lastMoveAt < REPEAT_MIN_MS) return;
-          lastMoveAt = now;
-        } else {
-          lastMoveAt = now;
-        }
+        if (e.repeat && (now - lastMoveAt < REPEAT_MIN_MS)) return;
+        lastMoveAt = now;
         rafPending = true;
         requestAnimationFrame(() => { rafPending = false; });
         e.preventDefault();
 
-        let cur = (active && active !== document.body && isVisible(active))
+        const hasFocus = active && active !== document.body && active.isConnected && isRendered(active);
+        const curRect = hasFocus
           ? active.getBoundingClientRect()
-          : null;
-        if (!cur) {
-          // no focus yet: start from viewport centre
-          cur = { left: window.innerWidth / 2 - 1, right: window.innerWidth / 2 + 1, top: window.innerHeight / 2 - 1, bottom: window.innerHeight / 2 + 1 };
+          : { left: window.innerWidth / 2 - 1, right: window.innerWidth / 2 + 1, top: 120, bottom: 122 };
+        const curX = curRect.left + curRect.width / 2;
+
+        // 1. Horizontal moves inside a row/shelf stay inside that row so Right
+        //    never jumps diagonally into a different shelf (and reaches cards
+        //    scrolled off the right edge of the rail).
+        if (dir[0] !== 0 && hasFocus) {
+          const rowEl = active.closest && active.closest(ROW_CONTAINER_SELECTOR);
+          if (rowEl) {
+            const rowItems = [...rowEl.querySelectorAll(FOCUSABLE)].filter((el) => el !== active && isRendered(el));
+            const rowNext = nearestInDirection(curRect, rowItems, dir[0], 0, false);
+            if (rowNext) {
+              focusAndReveal(rowNext);
+              return;
+            }
+          }
         }
 
+        // 2. Vertical moves on Home jump cleanly ONE shelf zone per press
+        //    (Nav -> Hero Actions -> Shelf 1 -> Shelf 2 -> ...), even when the
+        //    next shelf is still below the viewport! No more dead presses or
+        //    bouncing inside a card.
+        const onHome = Boolean(document.querySelector('.cine-tab-home')) &&
+          !document.querySelector('.det-page, .hist-page, .dl-page');
+        if (dir[1] !== 0 && onHome) {
+          const zones = getHomeZones();
+          if (zones.length) {
+            const curZoneIdx = hasFocus
+              ? zones.findIndex((z) => z.el.contains(active))
+              : -1;
+            if (curZoneIdx >= 0) {
+              const targetIdx = curZoneIdx + dir[1];
+              if (targetIdx >= 0 && targetIdx < zones.length) {
+                const targetEl = closestByX(zones[targetIdx].items, curX) || zones[targetIdx].items[0];
+                if (targetEl) {
+                  focusAndReveal(targetEl);
+                  return;
+                }
+              } else if (dir[1] > 0) {
+                // Bottom shelf reached: keep focus cleanly without jumping.
+                scrollPageBy(Math.round(window.innerHeight * 0.25));
+                return;
+              } else if (dir[1] < 0) {
+                window.scrollTo({ top: 0, behavior: 'auto' });
+                return;
+              }
+            }
+          }
+        }
+
+        // 3. General spatial navigation (Details page, Grids, Watchlist, History).
         if (!candidateCache || (now - candidateCacheAt) > CANDIDATE_TTL) {
-          candidateCache = [...document.querySelectorAll(FOCUSABLE)].map(el => {
-            // temporarily ensure focusability
-            if (!el.hasAttribute('tabindex') && el.tabIndex < 0) el.setAttribute('tabindex', '-1');
-            return el;
-          });
+          candidateCache = collectCandidates();
           candidateCacheAt = now;
         }
-        const next = nearestInDirection(cur, candidateCache, dir[0], dir[1]);
-        if (next && isVisible(next)) {
-          focusAndReveal(next, e.repeat);
+        const pool = candidateCache.filter((el) => el !== active);
+        const visiblePool = pool.filter(isVisible);
+        let next = nearestInDirection(curRect, visiblePool, dir[0], dir[1], dir[1] !== 0);
+        // For Up/Down, if nothing is visible further in that direction, reach
+        // straight to the nearest off-screen element instead of making the user
+        // press Down blindly 2-3 times.
+        if (!next && dir[1] !== 0) {
+          next = nearestInDirection(curRect, pool, 0, dir[1], true);
+        }
+        if (next) {
+          focusAndReveal(next);
         } else if (dir[1] !== 0) {
-          // Past the last visible row: page down/up by one shelf row so the
-          // next press can reach the rows that were offscreen.
-          const moved = scrollPageBy(dir[1] * Math.round(window.innerHeight * 0.38), e.repeat);
-          if (moved) candidateCacheAt = 0; // the page moved — rescan next press
+          const moved = scrollPageBy(dir[1] * Math.round(window.innerHeight * 0.45));
+          if (moved) candidateCacheAt = 0;
         }
         return;
       }

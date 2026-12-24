@@ -1242,10 +1242,14 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       return;
     }
     // Preserve the playback position across the reload (same mechanism the
-    // audio-edition swap uses) — both local and online streams.
+    // audio-edition swap uses) — both local and online streams — and pause
+    // immediately so the old stream stops competing for tunnel bandwidth.
     const v = videoRef.current;
     if (v && v.currentTime > 0) {
       audioResumeRef.current = v.currentTime;
+    }
+    if (v) {
+      try { v.pause(); } catch (e) {}
     }
     setSelectedQuality(q);
     setShowQualityMenu(false);
@@ -1417,11 +1421,16 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       } catch (e) {}
 
       let recovered = false;
+      let startTimer = null;
       const onReady = () => {
         if (recovered) return;
         recovered = true;
 
+        let started = false;
         const startPlayback = () => {
+          if (started) return;
+          started = true;
+          if (startTimer) { clearTimeout(startTimer); startTimer = null; }
           video.play().then(() => {
             setIsPlaying(true);
             setLoading(false);
@@ -1443,7 +1452,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
             video.currentTime = targetTime;
           } catch (e) {}
           video.addEventListener('seeked', startPlayback, { once: true });
-          setTimeout(startPlayback, 1000);
+          startTimer = setTimeout(startPlayback, 1000);
         } else {
           startPlayback();
         }
@@ -1628,8 +1637,12 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     const isDirectMp4 = streamUrl.endsWith('.mp4') || streamUrl.includes('.mp4?') || !streamUrl.includes('.m3u8');
 
     if (isDirectMp4) {
+      let active = true;
+      let startTimer = null;
+      const onReadyClear = () => { if (active) setLoading(false); };
       video.src = streamUrl;
       const onNativeReady = () => {
+        if (!active) return;
         setLoading(false);
         const resumePos = audioResumeRef.current != null
           ? audioResumeRef.current
@@ -1637,15 +1650,22 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         audioResumeRef.current = null;
         initialResumeRef.current = 0;
 
+        let started = false;
         const startPlayback = () => {
+          if (!active || started) return;
+          started = true;
+          if (startTimer) { clearTimeout(startTimer); startTimer = null; }
           video.play().then(() => {
+            if (!active) return;
             setIsPlaying(true);
             setLoading(false);
             setStreamError(null);
           }).catch(() => {
+            if (!active) return;
             video.muted = true;
             setIsMuted(true);
             video.play().then(() => {
+              if (!active) return;
               setIsPlaying(true);
               setLoading(false);
             }).catch(() => {});
@@ -1658,16 +1678,20 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
             setCurrentTime(resumePos);
           } catch (e) {}
           video.addEventListener('seeked', startPlayback, { once: true });
-          setTimeout(startPlayback, 1000);
+          startTimer = setTimeout(startPlayback, 1000);
         } else {
           startPlayback();
         }
       };
       video.addEventListener('loadedmetadata', onNativeReady, { once: true });
-      video.addEventListener('canplay', () => setLoading(false));
-      video.addEventListener('loadeddata', () => setLoading(false));
+      video.addEventListener('canplay', onReadyClear);
+      video.addEventListener('loadeddata', onReadyClear);
       return () => {
+        active = false;
+        if (startTimer) { clearTimeout(startTimer); startTimer = null; }
         video.removeEventListener('loadedmetadata', onNativeReady);
+        video.removeEventListener('canplay', onReadyClear);
+        video.removeEventListener('loadeddata', onReadyClear);
       };
     } else if (Hls.isSupported()) {
       const resumePos = initialResumeRef.current > 0 ? initialResumeRef.current : -1;
@@ -2942,7 +2966,7 @@ const ISO_LANG_MAP = {
       const raw = getMediaPoster(media);
       if (!raw) return '';
       if (raw.includes('/api/moviebox/poster/') && !/[?&]w=/.test(raw)) {
-        return `${raw}${raw.includes('?') ? '&' : '?'}w=700`;
+        return `${raw}${raw.includes('?') ? '&' : '?'}w=342`;
       }
       return raw;
     } catch (e) {

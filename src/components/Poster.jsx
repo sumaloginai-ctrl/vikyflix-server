@@ -31,9 +31,14 @@ function Poster({
     let trimmed = String(raw).trim();
     if (trimmed.startsWith('//')) trimmed = `https:${trimmed}`;
     // Cards never need multi-MB originals: ask the poster proxy for a
-    // right-sized thumbnail (heroes/backdrops still get a big one).
+    // right-sized thumbnail. 342px covers a rail/search card on a 2-3x phone
+    // at ~38 KB (the old 700px variant was ~106 KB, the original ~400 KB);
+    // only eager hero/detail art takes the large variants, and narrow screens
+    // use the widely pre-warmed 700px one instead of a 1400px download.
     if (trimmed.includes('/api/moviebox/poster/') && !/[?&]w=/.test(trimmed)) {
-      trimmed += `${trimmed.includes('?') ? '&' : '?'}w=${eager ? 1400 : 700}`;
+      const narrow = typeof window !== 'undefined' && window.innerWidth <= 768;
+      const width = eager ? (narrow ? 700 : 1400) : 342;
+      trimmed += `${trimmed.includes('?') ? '&' : '?'}w=${width}`;
     }
     return trimmed;
   }, [src, item, eager]);

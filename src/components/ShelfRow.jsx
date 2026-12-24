@@ -81,6 +81,10 @@ function ShelfRow({
         className="home-shelf__track"
         ref={rowRef}
         onFocusCapture={(e) => {
+          // In TV mode, tv.js already scrolls the focused card cleanly into
+          // view instantaneously — running a smooth scrollIntoView here fights
+          // the D-pad navigator and causes sluggish/jumpy scrolling.
+          if (document.documentElement.classList.contains('tv-mode')) return;
           try {
             if (e.target && typeof e.target.scrollIntoView === 'function') {
               e.target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });

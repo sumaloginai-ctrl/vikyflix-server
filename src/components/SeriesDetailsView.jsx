@@ -46,11 +46,18 @@ export default function SeriesDetailsView({
   );
   const subjectId = series?.subjectId;
 
-  // Instantly scroll to top when opening or switching series
+  // Instantly scroll to top when opening or switching series, and on TV move
+  // focus straight onto Play so the user always sees where the cursor is.
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     if (document.documentElement) document.documentElement.scrollTop = 0;
     if (document.body) document.body.scrollTop = 0;
+    if (!document.documentElement.classList.contains('tv-mode')) return undefined;
+    const t = setTimeout(() => {
+      const btn = document.querySelector('.det-page .det-play-primary-btn');
+      if (btn && typeof btn.focus === 'function') btn.focus({ preventScroll: true });
+    }, 60);
+    return () => clearTimeout(t);
   }, [series?.id]);
 
   const [reloadToken, setReloadToken] = useState(0);
@@ -60,28 +67,50 @@ export default function SeriesDetailsView({
   useEffect(() => {
     if (!onlineKey || !subjectId) return undefined;
     let dead = false;
+    const parseSeasons = (d) => (d?.seasons || [])
+      .map((s) => ({
+        seasonNumber: s.se,
+        episodes: Array.from({ length: s.maxEp || 0 }, (_, i) => ({
+          id: `${subjectId}-${s.se}-${i + 1}`,
+          episodeNumber: i + 1,
+          seasonNumber: s.se,
+          title: `Episode ${i + 1}`,
+          filename: 'Episode',
+          localThumbUrl: ''
+        }))
+      }))
+      .filter((s) => s.episodes.length);
+    const loadFromBridge = () => {
+      if (!window.AndroidStreamBridge?.fetchEpisodes) return null;
+      try {
+        const raw = window.AndroidStreamBridge.fetchEpisodes(series?.detailPath || String(subjectId));
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        const list = parseSeasons(parsed);
+        return list.length ? list : null;
+      } catch {
+        return null;
+      }
+    };
     fetch(`${API_BASE}/api/moviebox/episodes/${subjectId}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d) => {
         if (dead) return;
-        const seasons = (d.seasons || [])
-          .map((s) => ({
-            seasonNumber: s.se,
-            episodes: Array.from({ length: s.maxEp || 0 }, (_, i) => ({
-              id: `${subjectId}-${s.se}-${i + 1}`,
-              episodeNumber: i + 1,
-              seasonNumber: s.se,
-              title: `Episode ${i + 1}`,
-              filename: 'Episode',
-              localThumbUrl: ''
-            }))
-          }))
-          .filter((s) => s.episodes.length);
-        setOnlineState({ key: onlineKey, seasons, error: false });
+        const seasons = parseSeasons(d);
+        if (seasons.length) {
+          setOnlineState({ key: onlineKey, seasons, error: false });
+          return;
+        }
+        const bridged = loadFromBridge();
+        setOnlineState({ key: onlineKey, seasons: bridged || [], error: false });
       })
       .catch(() => {
         if (dead) return;
-        setOnlineState({ key: onlineKey, seasons: [], error: true });
+        const bridged = loadFromBridge();
+        if (bridged) {
+          setOnlineState({ key: onlineKey, seasons: bridged, error: false });
+        } else {
+          setOnlineState({ key: onlineKey, seasons: [], error: true });
+        }
       });
     return () => {
       dead = true;
@@ -101,6 +130,18 @@ export default function SeriesDetailsView({
   const [selectedEpisodeId, setSelectedEpisodeId] = useState(null);
   const [epViewMode, setEpViewMode] = useState('cards'); // 'cards' | 'grid'
   const [selectedAudioVersion, setSelectedAudioVersion] = useState(0);
+
+  // Allow Escape to close the season menu or return from series details.
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (seasonMenuOpen) setSeasonMenuOpen(false);
+        else if (onBack) onBack();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onBack, seasonMenuOpen]);
 
   const seasons = useMemo(() => {
     const list = isOnline ? onlineSeasons : series?.seasons;
@@ -604,7 +645,14 @@ export default function SeriesDetailsView({
                     className="det-rec-card"
                     onClick={() => {
                       onSelectSeries(show);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: document.documentElement.classList.contains('tv-mode') ? 'auto' : 'smooth' });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectSeries(show);
+                        window.scrollTo({ top: 0, behavior: document.documentElement.classList.contains('tv-mode') ? 'auto' : 'smooth' });
+                      }
                     }}
                     role="button"
                     tabIndex={0}
