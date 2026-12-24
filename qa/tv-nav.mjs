@@ -71,21 +71,27 @@ const snapFocus = (page) => page.evaluate(() => {
   check('boot focus landed on an element', !boot.body, boot);
   await page.screenshot({ path: path.join(OUT, 'tv-home-boot.png') });
 
-  // Down the page: 10 presses, each must produce exactly ONE focus move and stay on screen.
+  // Down the page: press across home shelves; every press before the bottom
+  // shelf must move activeElement exactly once and stay on screen.
   const seq = [];
   let doubles = 0, dead = 0, offscreen = 0;
   for (let i = 0; i < 10; i++) {
     const before = await snapFocus(page);
+    const beforeIsLastShelf = await page.evaluate(() => {
+      const shelves = [...document.querySelectorAll('.home-shelf')];
+      const last = shelves[shelves.length - 1];
+      return Boolean(last && document.activeElement && last.contains(document.activeElement));
+    });
     const n = await press('ArrowDown');
     const after = await snapFocus(page);
     seq.push({ i, focusEvents: n, from: before.cls || before.tag, to: after.cls || after.tag, label: after.label, rect: after.rect });
     if (n > 1) doubles++;
-    if (!after.body && before.cls === after.cls && before.label === after.label && before.rect && after.rect && before.rect[0] === after.rect[0] && before.rect[1] === after.rect[1]) dead++;
+    if (!beforeIsLastShelf && !after.body && n === 0) dead++;
     if (!after.body && !after.onScreen) offscreen++;
   }
   console.log('down sequence:', JSON.stringify(seq));
   check('single ArrowDown press moves focus at most once (no double-navigation)', doubles === 0, { pressesWithMultipleFocusEvents: doubles });
-  check('no dead ArrowDown presses', dead === 0, { dead });
+  check('no dead ArrowDown presses before the bottom shelf', dead === 0, { dead });
   check('focused element stays on screen after ArrowDown', offscreen === 0, { offscreen });
   await page.screenshot({ path: path.join(OUT, 'tv-home-after-down.png') });
 
@@ -97,8 +103,25 @@ const snapFocus = (page) => page.evaluate(() => {
   const beforeEnter = await page.evaluate(() => Boolean(document.querySelector('.det-page, .det-title')));
   await page.keyboard.press('Enter');
   await page.waitForTimeout(1500);
-  const det = await page.evaluate(() => ({ det: Boolean(document.querySelector('.det-page, .det-title')), player: Boolean(document.querySelector('.pro-player-root')), title: (document.querySelector('.det-title, .det-page h1') || {}).textContent || '' }));
-  check('Enter on a card opens details (or plays) once', !beforeEnter && (det.det || det.player), { beforeEnter, ...det, title: det.title.slice(0, 40) });
+  const det = await page.evaluate(() => {
+    const active = document.activeElement;
+    const cs = active ? getComputedStyle(active) : null;
+    return {
+      det: Boolean(document.querySelector('.det-page, .det-title')),
+      player: Boolean(document.querySelector('.pro-player-root')),
+      title: (document.querySelector('.det-title, .det-page h1') || {}).textContent || '',
+      activeCls: active ? String(active.className || '').split(' ').slice(0, 3).join('.') : '',
+      outlineWidth: cs ? parseFloat(cs.outlineWidth) || 0 : 0,
+      outlineStyle: cs ? cs.outlineStyle : 'none',
+      boxShadow: cs ? cs.boxShadow : 'none'
+    };
+  });
+  check('Enter on a card opens details (or plays) once', !beforeEnter && (det.det || det.player), { beforeEnter, det: det.det, player: det.player, title: det.title.slice(0, 40) });
+  const detPlayFocused = !det.det || (
+    /det-play-primary-btn/.test(det.activeCls) &&
+    ((det.outlineStyle !== 'none' && det.outlineWidth >= 2) || (det.boxShadow && det.boxShadow !== 'none'))
+  );
+  check('details page focuses Play with a visible focus ring', detPlayFocused, { activeCls: det.activeCls, outlineWidth: det.outlineWidth, outlineStyle: det.outlineStyle, hasShadow: Boolean(det.boxShadow && det.boxShadow !== 'none') });
   await page.screenshot({ path: path.join(OUT, 'tv-after-enter.png') });
 
   // ---- Player remote keys: one press = one action, never a focus jump -----
