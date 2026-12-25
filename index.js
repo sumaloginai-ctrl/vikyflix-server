@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 131,
-    versionName: '2.14.4',
+    versionCode: 132,
+    versionName: '2.14.5',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.4 — Fixed missing movies: corrected source Latest feed sync (was ignoring sortBy), added Latest/Rating slice harvests and 9 missing non-restricted countries, doubled TV browse library to 6000 titles, and connected TV Search to the full 80k+ policy-filtered server catalog + live source.'
-      : 'MovieFlix 2.14.4 — Fixed missing movies: corrected source Latest feed sync (was ignoring sortBy), added Latest/Rating slice harvests and 9 missing non-restricted countries, doubled TV browse library to 6000 titles, and connected TV Search to the full 80k+ policy-filtered server catalog + live source.'
+      ? 'MovieFlix TV 2.14.5 — Removed redundant Genres tile tab on TV (all 10 genre shelves live directly on Home with See All) and replaced flat Languages tiles with real movie and series poster shelves per language (Tamil, Telugu, English, Hindi, Malayalam, Kannada, Korean).'
+      : 'MovieFlix 2.14.5 — Removed redundant Genres tile tab on TV (all 10 genre shelves live directly on Home with See All) and replaced flat Languages tiles with real movie and series poster shelves per language (Tamil, Telugu, English, Hindi, Malayalam, Kannada, Korean).'
   });
 });
 
