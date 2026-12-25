@@ -76,14 +76,15 @@ async function goRailTab(page, labelRe) {
   page.on('response', (r) => { if (r.status() >= 400) badUrls.push(r.status() + ' ' + r.url()); });
 
   await page.goto(BASE + '/?tv=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  // Verify the brand-new TV welcome ident (#mf-tv-intro) mounts cleanly (zero old Clap-M #mf-intro)
+  // Verify the brand-new studio TV ident (#mf-tv-intro playing /tv-intro.mp4) mounts cleanly
   const introMounted = await waitFor(page, '#mf-tv-intro', 10000);
+  const hasIdentVideo = await page.evaluate(() => Boolean(document.querySelector('#mf-tv-intro video[src="/tv-intro.mp4"]')) || Boolean(document.querySelector('#mf-tv-intro .tvi-still')));
   const oldIntroGone = await page.evaluate(() => !document.getElementById('mf-intro'));
   await page.waitForTimeout(1080);
   await page.screenshot({ path: path.join(OUT, '00a-tvx-intro-impact.png') });
   await page.waitForTimeout(1050);
   await page.screenshot({ path: path.join(OUT, '00b-tvx-intro-reveal.png') });
-  check('0. Aurora Gate TV welcome intro mounts (legacy Clap-M removed)', introMounted && oldIntroGone, { introMounted, oldIntroGone });
+  check('0. Studio Titanium & Gold TV ident mounts (legacy Clap-M removed)', introMounted && hasIdentVideo && oldIntroGone, { introMounted, hasIdentVideo, oldIntroGone });
   // Skip wait or wait naturally for intro to finish before testing navigation
   await waitFor(page, '.tvx-home .tvx-card', 30000);
   await page.evaluate(() => {
@@ -91,11 +92,11 @@ async function goRailTab(page, labelRe) {
     if (el) el.click();
   });
   await page.waitForTimeout(900);
-  check('1. Dedicated TvApp shell mounted (zero legacy navbar, zero red accent)',
+  check('1. Dedicated TvApp shell mounted (zero legacy navbar, gold luxury theme)',
     await page.evaluate(() => {
       if (!document.documentElement.classList.contains('tv-app-shell') || document.querySelector('.vf-nav')) return false;
       const playBg = getComputedStyle(document.querySelector('.tvx-btn--primary')).backgroundImage || '';
-      return /linear-gradient/.test(playBg) && !/229,\s*9,\s*20/.test(playBg);
+      return /linear-gradient/.test(playBg) && !/229,\s*9,\s*20/.test(playBg) && !/56,\s*232,\s*255/.test(playBg);
     }));
   await page.waitForTimeout(600);
 
