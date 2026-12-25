@@ -1,0 +1,482 @@
+/* ============================================================================
+   MOVIEFLIX TV — "THE AURORA GATE" Welcome Ident
+   ----------------------------------------------------------------------------
+   High-impact 60fps theatrical launch sequence exclusively for TV.
+   Uses GPU-friendly transform/opacity + a lightweight DPR-capped Canvas;
+   ZERO backdrop-filter glass. High-specificity selectors protect the intro
+   from native-perf.css's TV browsing animation reset.
+   ========================================================================== */
+
+#mf-tv-intro,
+html.tv-mode #mf-tv-intro,
+html.tv-app-shell #mf-tv-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483640;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: radial-gradient(72% 62% at 50% 42%, #131b42 0%, #090d24 52%, #050816 100%);
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 620ms cubic-bezier(0.22, 1, 0.36, 1), transform 680ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  font-family: 'Sora', 'Inter', 'Segoe UI', Roboto, system-ui, sans-serif;
+  user-select: none;
+  pointer-events: auto;
+}
+
+#mf-tv-intro.is-exiting,
+html.tv-mode #mf-tv-intro.is-exiting,
+html.tv-app-shell #mf-tv-intro.is-exiting {
+  opacity: 0;
+  transform: scale(1.16);
+  pointer-events: none;
+}
+
+.tvi-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* Deep luminous radial aura behind the emblem (pure gradient, zero blur filter) */
+html.tv-mode #mf-tv-intro .tvi-aura,
+#mf-tv-intro .tvi-aura {
+  position: absolute;
+  width: min(72vw, 900px);
+  height: min(72vw, 900px);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, rgba(56, 232, 255, 0.24) 0%, rgba(99, 102, 241, 0.16) 28%, rgba(168, 85, 247, 0.10) 48%, transparent 72%);
+  opacity: 0;
+  transform: scale(0.45);
+  animation: tvi-aura-bloom 1600ms cubic-bezier(0.16, 1, 0.3, 1) 120ms forwards !important;
+  pointer-events: none;
+}
+
+@keyframes tvi-aura-bloom {
+  0% { opacity: 0; transform: scale(0.35); }
+  45% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 0.85; transform: scale(1); }
+}
+
+/* Volumetric diagonal light sweep curtains */
+html.tv-mode #mf-tv-intro .tvi-beam,
+#mf-tv-intro .tvi-beam {
+  position: absolute;
+  top: -35%;
+  left: -55%;
+  width: 28%;
+  height: 170%;
+  transform: rotate(22deg) translateX(-30vw);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(56, 232, 255, 0.06) 24%,
+    rgba(255, 255, 255, 0.34) 48%,
+    rgba(192, 132, 252, 0.22) 60%,
+    transparent 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  animation: tvi-beam-sweep 1250ms cubic-bezier(0.42, 0, 0.25, 1) 240ms forwards !important;
+}
+
+html.tv-mode #mf-tv-intro .tvi-beam--second,
+#mf-tv-intro .tvi-beam--second {
+  width: 16%;
+  animation: tvi-beam-sweep-2 1100ms cubic-bezier(0.42, 0, 0.25, 1) 1180ms forwards !important;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 210, 117, 0.08) 30%,
+    rgba(255, 248, 224, 0.38) 50%,
+    rgba(56, 232, 255, 0.14) 70%,
+    transparent 100%
+  );
+}
+
+@keyframes tvi-beam-sweep {
+  0% { opacity: 0; transform: rotate(22deg) translateX(-30vw); }
+  20% { opacity: 0.95; }
+  100% { opacity: 0; transform: rotate(22deg) translateX(210vw); }
+}
+
+@keyframes tvi-beam-sweep-2 {
+  0% { opacity: 0; transform: rotate(-18deg) translateX(170vw); }
+  25% { opacity: 0.85; }
+  100% { opacity: 0; transform: rotate(-18deg) translateX(-60vw); }
+}
+
+/* Central horizontal anamorphic optical flare (IMAX / Dolby style) */
+html.tv-mode #mf-tv-intro .tvi-flare,
+#mf-tv-intro .tvi-flare {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: 0;
+  height: 3px;
+  transform: translate(-50%, -50%);
+  background: linear-gradient(90deg, transparent 0%, #38e8ff 18%, #ffffff 50%, #c084fc 82%, transparent 100%);
+  box-shadow: 0 0 22px rgba(56, 232, 255, 0.95), 0 0 54px rgba(139, 92, 246, 0.72) !important;
+  opacity: 0;
+  pointer-events: none;
+  animation: tvi-flare-blast 920ms cubic-bezier(0.16, 1, 0.3, 1) 1080ms forwards !important;
+}
+
+@keyframes tvi-flare-blast {
+  0% { width: 0; opacity: 0; transform: translate(-50%, -50%) scaleY(0.4); }
+  22% { width: 96vw; opacity: 1; transform: translate(-50%, -50%) scaleY(2.2); }
+  100% { width: 112vw; opacity: 0; transform: translate(-50%, -50%) scaleY(0.35); }
+}
+
+/* Triple concentric sonic shockwave rings */
+html.tv-mode #mf-tv-intro .tvi-ring,
+#mf-tv-intro .tvi-ring {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0.2);
+  opacity: 0;
+  pointer-events: none;
+  border: 2px solid rgba(56, 232, 255, 0.85);
+}
+
+html.tv-mode #mf-tv-intro .tvi-ring--1,
+#mf-tv-intro .tvi-ring--1 {
+  animation: tvi-ring-pop 1250ms cubic-bezier(0.16, 1, 0.3, 1) 1080ms forwards !important;
+}
+
+html.tv-mode #mf-tv-intro .tvi-ring--2,
+#mf-tv-intro .tvi-ring--2 {
+  border-color: rgba(168, 85, 247, 0.72);
+  border-width: 1.5px;
+  animation: tvi-ring-pop 1420ms cubic-bezier(0.16, 1, 0.3, 1) 1190ms forwards !important;
+}
+
+html.tv-mode #mf-tv-intro .tvi-ring--3,
+#mf-tv-intro .tvi-ring--3 {
+  border-color: rgba(255, 210, 117, 0.68);
+  border-width: 1px;
+  animation: tvi-ring-pop-lg 1650ms cubic-bezier(0.16, 1, 0.3, 1) 1280ms forwards !important;
+}
+
+@keyframes tvi-ring-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.28); }
+  18% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(3.4); }
+}
+
+@keyframes tvi-ring-pop-lg {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.32); }
+  20% { opacity: 0.75; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(4.6); }
+}
+
+/* Central stage holding the Prism M + wordmark */
+#mf-tv-intro .tvi-stage {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  margin-top: -10px;
+}
+
+/* Orbital lens aperture frame behind the Prism M */
+#mf-tv-intro .tvi-emblem-wrap {
+  position: relative;
+  width: clamp(190px, 21vw, 290px);
+  height: clamp(168px, 18.5vw, 256px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html.tv-mode #mf-tv-intro .tvi-orbit-svg,
+#mf-tv-intro .tvi-orbit-svg {
+  position: absolute;
+  inset: -24%;
+  width: 148%;
+  height: 148%;
+  pointer-events: none;
+  opacity: 0;
+  animation: tvi-orbit-appear 700ms ease-out 560ms forwards, tvi-orbit-spin 8s linear 560ms infinite !important;
+}
+
+@keyframes tvi-orbit-appear {
+  to { opacity: 0.92; }
+}
+
+@keyframes tvi-orbit-spin {
+  from { transform: rotate(-18deg); }
+  to { transform: rotate(342deg); }
+}
+
+#mf-tv-intro .tvi-orbit-arc {
+  fill: none;
+  stroke: url(#tvi-orbit-grad);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 420;
+  stroke-dashoffset: 420;
+  animation: tvi-arc-draw 1200ms cubic-bezier(0.16, 1, 0.3, 1) 600ms forwards !important;
+}
+
+@keyframes tvi-arc-draw {
+  to { stroke-dashoffset: 105; }
+}
+
+/* The Prism M SVG & flying crystalline blades */
+html.tv-mode #mf-tv-intro .tvi-prism-svg,
+#mf-tv-intro .tvi-prism-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 0 26px rgba(56, 232, 255, 0.42)) drop-shadow(0 18px 42px rgba(99, 102, 241, 0.38));
+  transform-origin: 50% 50%;
+  animation: tvi-emblem-impact 620ms cubic-bezier(0.34, 1.56, 0.64, 1) 1080ms forwards !important;
+}
+
+@keyframes tvi-emblem-impact {
+  0% { transform: scale(1); }
+  36% { transform: scale(1.09); }
+  100% { transform: scale(1); }
+}
+
+#mf-tv-intro .tvi-blade {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+html.tv-mode #mf-tv-intro .tvi-blade--lp,
+#mf-tv-intro .tvi-blade--lp {
+  transform: translate3d(-115px, 60px, 0) rotate(-28deg) scale(0.72);
+  animation: tvi-blade-lock 820ms cubic-bezier(0.16, 1, 0.3, 1) 360ms forwards !important;
+}
+
+html.tv-mode #mf-tv-intro .tvi-blade--rp,
+#mf-tv-intro .tvi-blade--rp {
+  transform: translate3d(115px, 60px, 0) rotate(28deg) scale(0.72);
+  animation: tvi-blade-lock 820ms cubic-bezier(0.16, 1, 0.3, 1) 420ms forwards !important;
+}
+
+html.tv-mode #mf-tv-intro .tvi-blade--lw,
+#mf-tv-intro .tvi-blade--lw {
+  transform: translate3d(-80px, -110px, 0) rotate(-32deg) scale(0.68);
+  animation: tvi-blade-lock 780ms cubic-bezier(0.16, 1, 0.3, 1) 520ms forwards !important;
+}
+
+html.tv-mode #mf-tv-intro .tvi-blade--rw,
+#mf-tv-intro .tvi-blade--rw {
+  transform: translate3d(80px, -110px, 0) rotate(32deg) scale(0.68);
+  animation: tvi-blade-lock 780ms cubic-bezier(0.16, 1, 0.3, 1) 580ms forwards !important;
+}
+
+html.tv-mode #mf-tv-intro .tvi-blade--bridge,
+#mf-tv-intro .tvi-blade--bridge {
+  transform: translate3d(0, 56px, 0) scale(0.3);
+  animation: tvi-blade-lock 560ms cubic-bezier(0.34, 1.56, 0.64, 1) 860ms forwards !important;
+}
+
+@keyframes tvi-blade-lock {
+  0% { opacity: 0; }
+  35% { opacity: 1; }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+}
+
+/* Central Champagne-Gold Star-Diamond Ignition */
+html.tv-mode #mf-tv-intro .tvi-star,
+#mf-tv-intro .tvi-star {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0) rotate(-135deg);
+  animation: tvi-star-ignite 740ms cubic-bezier(0.34, 1.56, 0.64, 1) 1040ms forwards !important;
+}
+
+@keyframes tvi-star-ignite {
+  0% { opacity: 0; transform: scale(0) rotate(-135deg); }
+  55% { opacity: 1; transform: scale(1.38) rotate(8deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+/* Flash halo behind star on exact ignition frame */
+html.tv-mode #mf-tv-intro .tvi-core-flash,
+#mf-tv-intro .tvi-core-flash {
+  position: absolute;
+  left: 50%;
+  top: 32%;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0);
+  background: radial-gradient(circle, #ffffff 0%, rgba(255, 226, 153, 0.92) 32%, rgba(56, 232, 255, 0.55) 60%, transparent 100%);
+  opacity: 0;
+  pointer-events: none;
+  animation: tvi-core-burst 850ms cubic-bezier(0.16, 1, 0.3, 1) 1060ms forwards !important;
+}
+
+@keyframes tvi-core-burst {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); }
+  20% { opacity: 1; transform: translate(-50%, -50%) scale(7.5); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(13.5); }
+}
+
+/* Diagonal prism sheen sweep inside the locked M clip */
+html.tv-mode #mf-tv-intro .tvi-sheen,
+#mf-tv-intro .tvi-sheen {
+  opacity: 0;
+  animation: tvi-sheen-pass 1100ms ease-in-out 1320ms forwards !important;
+}
+
+@keyframes tvi-sheen-pass {
+  0% { opacity: 0; transform: translateX(-180px); }
+  28% { opacity: 0.95; }
+  100% { opacity: 0; transform: translateX(220px); }
+}
+
+/* Theatrical wide-tracked wordmark */
+#mf-tv-intro .tvi-wordmark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-weight: 900;
+  font-size: clamp(1.9rem, 3.6vw, 3.2rem);
+  letter-spacing: 0.2em;
+  line-height: 1;
+  position: relative;
+}
+
+#mf-tv-intro .tvi-ch {
+  display: inline-block;
+  opacity: 0;
+  transform: translate3d(0, 22px, 0) scale(0.88);
+  color: #f6f9ff;
+  text-shadow: 0 4px 28px rgba(56, 232, 255, 0.28) !important;
+  animation: tvi-letter-in 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+}
+
+#mf-tv-intro .tvi-ch--flix {
+  background: linear-gradient(135deg, #67f4ff 0%, #818cf8 52%, #e879f9 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none !important;
+}
+
+@keyframes tvi-letter-in {
+  0% { opacity: 0; transform: translate3d(0, 22px, 0) scale(0.88); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+html.tv-mode #mf-tv-intro .tvi-tvpill,
+#mf-tv-intro .tvi-tvpill {
+  position: absolute;
+  left: calc(100% + 14px);
+  top: 50%;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: clamp(0.76rem, 1.05vw, 0.96rem);
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: #7ef2ff;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.28) 0%, rgba(139, 92, 246, 0.32) 100%);
+  border: 1px solid rgba(103, 244, 255, 0.56);
+  opacity: 0;
+  transform: translate3d(-12px, -50%, 0) scale(0.85);
+  animation: tvi-pill-in 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 1920ms forwards !important;
+}
+
+@keyframes tvi-pill-in {
+  to { opacity: 1; transform: translate3d(0, -50%, 0) scale(1); }
+}
+
+/* Aurora laser hairline beneath the wordmark */
+html.tv-mode #mf-tv-intro .tvi-hairline,
+#mf-tv-intro .tvi-hairline {
+  width: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, #38e8ff 24%, #ffe59e 50%, #c084fc 76%, transparent 100%);
+  box-shadow: 0 0 14px rgba(56, 232, 255, 0.65) !important;
+  opacity: 0;
+  animation: tvi-line-draw 780ms cubic-bezier(0.16, 1, 0.3, 1) 1960ms forwards !important;
+}
+
+@keyframes tvi-line-draw {
+  0% { width: 0; opacity: 0; }
+  100% { width: min(44vw, 440px); opacity: 1; }
+}
+
+/* Whisper tagline */
+html.tv-mode #mf-tv-intro .tvi-tagline,
+#mf-tv-intro .tvi-tagline {
+  margin-top: -6px;
+  font-size: clamp(0.76rem, 1vw, 0.94rem);
+  font-weight: 600;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: rgba(203, 218, 248, 0.88);
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+  animation: tvi-tag-in 640ms cubic-bezier(0.16, 1, 0.3, 1) 2160ms forwards !important;
+}
+
+@keyframes tvi-tag-in {
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Subtle bottom skip hint */
+html.tv-mode #mf-tv-intro .tvi-skip,
+#mf-tv-intro .tvi-skip {
+  position: absolute;
+  bottom: 34px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(184, 198, 232, 0.62);
+  opacity: 0;
+  animation: tvi-tag-in 500ms ease 1400ms forwards !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mf-tv-intro .tvi-aura,
+  #mf-tv-intro .tvi-blade,
+  #mf-tv-intro .tvi-star,
+  #mf-tv-intro .tvi-ch,
+  #mf-tv-intro .tvi-tvpill,
+  #mf-tv-intro .tvi-hairline,
+  #mf-tv-intro .tvi-tagline,
+  #mf-tv-intro .tvi-orbit-svg,
+  #mf-tv-intro .tvi-orbit-arc {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+  #mf-tv-intro .tvi-beam,
+  #mf-tv-intro .tvi-flare,
+  #mf-tv-intro .tvi-ring,
+  #mf-tv-intro .tvi-core-flash,
+  #mf-tv-intro .tvi-sheen {
+    display: none !important;
+  }
+}

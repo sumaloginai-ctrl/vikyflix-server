@@ -12,7 +12,24 @@
     (window.location.hostname === 'localhost' && (!window.location.port || window.location.port === '80')) ||
     new URLSearchParams(window.location.search).get('app') === '1'
   );
+  var isTv = false;
+  try {
+    isTv = new URLSearchParams(window.location.search).get('tv') === '1' ||
+      /MovieFlixTV|SMART-TV|SmartTV|Tizen|Web0S|WebOS|Android ?TV|GoogleTV|Google ?TV|BRAVIA|AFT[A-Z]?|FireTV|Fire ?TV|CrKey|Chromecast|AppleTV|HbbTV|Viera|NetCast|Philips|MiTV|PatchWall|SHIELD|NVIDIA/i.test(navigator.userAgent || '');
+  } catch (e) {
+    isTv = false;
+  }
   var intro = document.getElementById('mf-intro');
+  // TV uses its own dedicated Aurora Gate ident (TvWelcomeIntro.jsx); remove
+  // the legacy Clap-M overlay immediately and paint midnight sapphire so
+  // there is zero black/red flash before React mounts.
+  if (isTv) {
+    if (intro && intro.parentNode) intro.parentNode.removeChild(intro);
+    try {
+      document.documentElement.style.background = '#050816';
+    } catch (e) {}
+    return;
+  }
   if (!isNative) {
     if (intro && intro.parentNode) intro.parentNode.removeChild(intro);
     return;

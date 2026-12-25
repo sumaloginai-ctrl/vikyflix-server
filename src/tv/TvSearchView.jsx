@@ -246,7 +246,7 @@ export default function TvSearchView({
     <div className="tvx-search">
       <div className="tvx-search-left">
         <div className="tvx-search-query" aria-live="polite">
-          <Search size={22} aria-hidden="true" style={{ color: '#e50914', flexShrink: 0 }} />
+          <Search size={22} aria-hidden="true" style={{ color: '#38e8ff', flexShrink: 0 }} />
           {query ? (
             <span>{query}</span>
           ) : (

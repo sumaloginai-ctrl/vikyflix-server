@@ -12,7 +12,8 @@ import {
   Download,
   WifiOff
 } from 'lucide-react';
-import VikyFlixLogo from '../components/VikyFlixLogo';
+import TvLogo from './TvLogo';
+import TvWelcomeIntro from './TvWelcomeIntro';
 import AppUpdateModal from '../components/AppUpdateModal';
 import TvHome from './TvHome';
 import TvGridView from './TvGridView';
@@ -79,6 +80,8 @@ export default function TvApp({
   }, []);
 
   const [tab, setTab] = useState('home');
+  const [showIntro, setShowIntro] = useState(true);
+  const handleIntroDone = useCallback(() => setShowIntro(false), []);
   // Stack of pushed sub-views: { type: 'grid', title, subtitle, items, showFilters }
   // or { type: 'details', item }. Each entry stores callerFocus for exact Back restore.
   const [stack, setStack] = useState([]);
@@ -329,8 +332,8 @@ export default function TvApp({
   // Central TV remote key dispatcher
   useEffect(() => {
     const onKeyDown = (e) => {
-      // VideoPlayer owns all remote keys while open.
-      if (activePlayingMovie || document.querySelector('.pro-player-root')) return;
+      // Welcome intro & VideoPlayer own all remote keys while visible.
+      if (showIntro || activePlayingMovie || document.querySelector('.pro-player-root')) return;
 
       const action = getTvAction(e);
       if (!action) return;
@@ -403,17 +406,18 @@ export default function TvApp({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [activePlayingMovie, showUpdateModal, onCloseUpdate, railOpen, railIdx, railItems, activateRailItem, handleBack]);
+  }, [showIntro, activePlayingMovie, showUpdateModal, onCloseUpdate, railOpen, railIdx, railItems, activateRailItem, handleBack]);
 
   const topView = stack.length ? stack[stack.length - 1] : null;
-  const viewActive = !railOpen && !activePlayingMovie && !showUpdateModal;
+  const viewActive = !showIntro && !railOpen && !activePlayingMovie && !showUpdateModal;
 
   const renderContent = () => {
     if (!catalogReady && !unifiedCatalog.length && !loadError) {
       return (
         <div className="tvx-splash" role="status" aria-live="polite">
-          <VikyFlixLogo size={54} variant="mark" animated glow />
-          <div className="tvx-splash-word">MOVIE<span>FLIX</span> TV</div>
+          <TvLogo size={76} variant="mark" />
+          <div className="tvx-splash-word">MOVIE<span>FLIX</span></div>
+          <div className="tvx-splash-bar" aria-hidden="true" />
           <div className="tvx-splash-note">Preparing your cinema…</div>
         </div>
       );
@@ -606,8 +610,8 @@ export default function TvApp({
         aria-label="TV Navigation"
       >
         <div className="tvx-rail-brand">
-          <VikyFlixLogo size={32} variant="mark" glow />
-          <span className="tvx-rail-wordmark">MOVIE<span>FLIX</span></span>
+          <TvLogo size={38} variant="mark" />
+          <span className="tvx-rail-wordmark">MOVIE<span>FLIX</span><em>TV</em></span>
         </div>
 
         <div className="tvx-rail-group">
@@ -689,6 +693,14 @@ export default function TvApp({
         <AppUpdateModal
           updateInfo={availableUpdate}
           onClose={onCloseUpdate}
+        />
+      )}
+
+      {/* Theatrical Aurora Gate welcome ident (TV only; overlays while catalog loads) */}
+      {showIntro && (
+        <TvWelcomeIntro
+          catalogReady={catalogReady || unifiedCatalog.length > 0 || loadError}
+          onDone={handleIntroDone}
         />
       )}
     </div>
