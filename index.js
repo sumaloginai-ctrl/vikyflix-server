@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 134,
-    versionName: '2.14.7',
+    versionCode: 135,
+    versionName: '2.14.8',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.7 — Fixed See All movie posters not loading on TV by decoupling eager loading from w=1400 resolution (TV cards now share crisp ~30 KB w=342 cached thumbnails, cutting payload 9x), eagerly loading the full initial 30-card See All grid, adding a second retry, and raising server poster resize concurrency.'
-      : 'MovieFlix 2.14.7 — Fixed See All movie posters not loading on TV by decoupling eager loading from w=1400 resolution (TV cards now share crisp ~30 KB w=342 cached thumbnails, cutting payload 9x), eagerly loading the full initial 30-card See All grid, adding a second retry, and raising server poster resize concurrency.'
+      ? 'MovieFlix TV 2.14.8 — Enabled opt-in 4K (2160p) streaming exclusively in the MovieFlix TV app (direct CDN via LocalStreamServer, zero PC/web tunnel impact). Auto stays fast at 720p/1080p; selecting 4K automatically falls back to 1080p with a notice if a title lacks 4K or hits a codec error. Increased TV stream buffer to 256 KB.'
+      : 'MovieFlix 2.14.8 — Enabled opt-in 4K (2160p) streaming exclusively in the MovieFlix TV app (direct CDN via LocalStreamServer, zero PC/web tunnel impact). Auto stays fast at 720p/1080p; selecting 4K automatically falls back to 1080p with a notice if a title lacks 4K or hits a codec error. Increased TV stream buffer to 256 KB.'
   });
 });
 
