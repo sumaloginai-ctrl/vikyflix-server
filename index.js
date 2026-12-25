@@ -221,7 +221,7 @@ app.use('/api', cwSyncRouter); // GET/PUT /api/cw/:code
 // fire and forget.
 const posterVariantQueue = [];
 let posterVariantRunning = 0;
-const POSTER_VARIANT_MAX = 4;
+const POSTER_VARIANT_MAX = 6;
 const POSTER_VARIANT_WAIT_MS = 2200;
 const posterVariantJobs = new Map(); // outFile -> Promise<boolean>
 
@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 133,
-    versionName: '2.14.6',
+    versionCode: 134,
+    versionName: '2.14.7',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.6 — Redesigned MovieFlix TV with new Aurora Prism M logo, The Aurora Gate 60fps welcome animation (3D starfield, volumetric ribbons, shockwaves, spark burst, harmonic chime), Celestial Sapphire + Cyan + Violet + Champagne Gold theme (replacing red and flat black), and new Android TV launcher banner and icon.'
-      : 'MovieFlix 2.14.6 — Redesigned MovieFlix TV with new Aurora Prism M logo, The Aurora Gate 60fps welcome animation (3D starfield, volumetric ribbons, shockwaves, spark burst, harmonic chime), Celestial Sapphire + Cyan + Violet + Champagne Gold theme (replacing red and flat black), and new Android TV launcher banner and icon.'
+      ? 'MovieFlix TV 2.14.7 — Fixed See All movie posters not loading on TV by decoupling eager loading from w=1400 resolution (TV cards now share crisp ~30 KB w=342 cached thumbnails, cutting payload 9x), eagerly loading the full initial 30-card See All grid, adding a second retry, and raising server poster resize concurrency.'
+      : 'MovieFlix 2.14.7 — Fixed See All movie posters not loading on TV by decoupling eager loading from w=1400 resolution (TV cards now share crisp ~30 KB w=342 cached thumbnails, cutting payload 9x), eagerly loading the full initial 30-card See All grid, adding a second retry, and raising server poster resize concurrency.'
   });
 });
 
