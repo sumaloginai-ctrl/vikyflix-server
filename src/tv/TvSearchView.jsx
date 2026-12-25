@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Star, Film } from 'lucide-react';
 import Poster from '../components/Poster';
+import { API_BASE } from '../config';
 import { formatCleanTitle, getMediaPoster } from '../utils/mediaUtils';
 import { getCardMetaLine, getItemRating, isItemSeries, focusEl } from './tvKeys';
 
@@ -31,6 +32,8 @@ export default function TvSearchView({
 }) {
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [remoteResults, setRemoteResults] = useState([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
   const [pane, setPane] = useState('kbd'); // 'kbd' | 'results' | 'picks'
   const [kRow, setKRow] = useState(0);
   const [kCol, setKCol] = useState(0);
@@ -46,13 +49,46 @@ export default function TvSearchView({
     return () => clearTimeout(t);
   }, [query]);
 
+  // Query the server's full 80k+ policy-filtered catalog + source so Android TV
+  // can find every allowed title beyond its fast 6,000-title local browse cache.
+  useEffect(() => {
+    const q = debounced.trim();
+    if (q.length < 2) {
+      setRemoteResults([]);
+      setSearchingRemote(false);
+      return undefined;
+    }
+    const ctl = new AbortController();
+    let dead = false;
+    setSearchingRemote(true);
+    const t = setTimeout(() => {
+      fetch(`${API_BASE}/api/moviebox/search?q=${encodeURIComponent(q)}`, { signal: ctl.signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (dead) return;
+          setRemoteResults(Array.isArray(d?.results) ? d.results : []);
+        })
+        .catch(() => {
+          if (!dead) setRemoteResults([]);
+        })
+        .finally(() => {
+          if (!dead) setSearchingRemote(false);
+        });
+    }, 180);
+    return () => {
+      dead = true;
+      clearTimeout(t);
+      try { ctl.abort(); } catch (e) {}
+    };
+  }, [debounced]);
+
   const index = useMemo(() => {
     const pack = (list) => (list || []).map((item) => ({
       item,
       title: String(item.title || '').toLowerCase(),
       hay: [
         item.title,
-        (item._genres || (item.metadata && item.metadata.genres) || []).join(' '),
+        (item._genres || item.genres || (item.metadata && item.metadata.genres) || []).join(' '),
         (item._allLanguages || item._languages || []).join(' '),
         (item.metadata && item.metadata.year) || item.year || ''
       ].join(' ').toLowerCase()
@@ -64,6 +100,7 @@ export default function TvSearchView({
     const q = debounced.toLowerCase().trim();
     if (!q) return [];
     const scored = [];
+    const seen = new Set();
     for (let i = 0; i < index.length; i++) {
       const e = index[i];
       if (scored.length >= 96) break;
@@ -73,11 +110,27 @@ export default function TvSearchView({
       else if (e.title.indexOf(q) === 0) score = 80;
       else if (e.title.indexOf(q) >= 0) score = 60;
       const r = parseFloat(getItemRating(e.item)) || 0;
+      const id = String(e.item.subjectId || e.item.id || '');
+      if (id) seen.add(id);
       scored.push({ item: e.item, score: score + Math.min(r, 10) });
     }
+    for (let j = 0; j < remoteResults.length; j++) {
+      const item = remoteResults[j];
+      if (!item) continue;
+      const id = String(item.subjectId || item.id || '');
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      const t = String(item.title || '').toLowerCase();
+      let score = 10;
+      if (t === q) score = 100;
+      else if (t.indexOf(q) === 0) score = 80;
+      else if (t.indexOf(q) >= 0) score = 60;
+      const r = parseFloat(getItemRating(item)) || 0;
+      scored.push({ item, score: score + Math.min(r, 10) });
+    }
     scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 28).map((x) => x.item);
-  }, [debounced, index]);
+    return scored.slice(0, 36).map((x) => x.item);
+  }, [debounced, index, remoteResults]);
 
   useEffect(() => {
     setResIdx(0);
@@ -228,7 +281,9 @@ export default function TvSearchView({
         <div className="tvx-grid-title-wrap">
           <span className="tvx-stage-eyebrow">{query.trim() ? 'SEARCH RESULTS' : 'POPULAR SEARCHES'}</span>
           <h1 className="tvx-grid-title">
-            {query.trim() ? (results.length + ' results for “' + query.trim() + '”') : 'Explore'}
+            {query.trim()
+              ? (results.length + ' results for “' + query.trim() + '”' + (searchingRemote ? ' · Searching full library…' : ''))
+              : 'Explore'}
           </h1>
         </div>
 

@@ -1101,7 +1101,7 @@ export default function App() {
       // catalog and the TV navigator can never disagree (ERR-36).
       const isTvDevice = IS_TV;      const catalogQs = (limit, withForce) => [
         withForce && force ? 'refresh=1' : '',
-        limit ? `limit=${limit}` : (isTvDevice ? 'limit=3000' : ''),
+        limit ? `limit=${limit}` : (isTvDevice ? 'limit=6000' : ''),
         // The compact encoding (web/src/catalogCompact.js): the same catalog,
         // a fifth smaller and quicker to read. A server that predates it
         // ignores the parameter and answers in the full format, which is
