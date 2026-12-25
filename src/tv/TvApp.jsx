@@ -415,8 +415,8 @@ export default function TvApp({
     if (!catalogReady && !unifiedCatalog.length && !loadError) {
       return (
         <div className="tvx-splash" role="status" aria-live="polite">
-          <TvLogo size={76} variant="mark" />
-          <div className="tvx-splash-word">MOVIE<span>FLIX</span></div>
+          <TvLogo size={88} variant="mark" />
+          <div className="tvx-splash-word">MOVIEFLIX</div>
           <div className="tvx-splash-bar" aria-hidden="true" />
           <div className="tvx-splash-note">Preparing your cinema…</div>
         </div>
@@ -610,8 +610,8 @@ export default function TvApp({
         aria-label="TV Navigation"
       >
         <div className="tvx-rail-brand">
-          <TvLogo size={38} variant="mark" />
-          <span className="tvx-rail-wordmark">MOVIE<span>FLIX</span><em>TV</em></span>
+          <TvLogo size={40} variant="mark" />
+          <span className="tvx-rail-wordmark">MOVIEFLIX<em>TV</em></span>
         </div>
 
         <div className="tvx-rail-group">

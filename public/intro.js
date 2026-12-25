@@ -26,7 +26,7 @@
   if (isTv) {
     if (intro && intro.parentNode) intro.parentNode.removeChild(intro);
     try {
-      document.documentElement.style.background = '#050816';
+      document.documentElement.style.background = '#07090d';
     } catch (e) {}
     return;
   }
