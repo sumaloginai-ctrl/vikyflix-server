@@ -662,6 +662,9 @@ export default function App() {
   // had this chain; in a browser, Back from a movie simply left the site.
   const runBack = useCallback(() => {
     if (activePlayingMovie) {
+      if (typeof window.__vfPlayerBack === 'function' && window.__vfPlayerBack()) {
+        return true;
+      }
       // Back closes the player — never leave it minimized for the next one.
       setActivePlayingMovie(null);
       setPlayerMinimized(false);

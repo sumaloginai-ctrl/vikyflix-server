@@ -292,6 +292,9 @@ export default function TvApp({
 
   const handleBack = useCallback(() => {
     if (activePlayingMovie) {
+      if (typeof window.__vfPlayerBack === 'function' && window.__vfPlayerBack()) {
+        return true;
+      }
       onClosePlayer();
       return true;
     }

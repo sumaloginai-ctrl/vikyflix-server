@@ -226,6 +226,13 @@ const unresolvableIds = new Set();
    moves spatially between visible controls, Enter activates the focused
    button natively, and Back/Escape steps out one level. */
 const TV_CTRL_SEL = 'button:not([disabled]), [role="button"], .menu-option';
+function tvFindOpenMenu(root) {
+  if (!root) return null;
+  return [...root.querySelectorAll('.floating-menu')].find((m) => {
+    const r = m.getBoundingClientRect();
+    return r.width > 4 && r.height > 4 && getComputedStyle(m).visibility !== 'hidden' && getComputedStyle(m).display !== 'none';
+  }) || null;
+}
 function tvVisibleControls(root) {
   const out = [];
   if (!root) return out;
@@ -234,10 +241,7 @@ function tvVisibleControls(root) {
   const errOverlay = root.querySelector('.player-error-overlay');
   // When a popup menu is open (Quality / Audio / Speed / Subtitles / Settings),
   // keep D-pad focus trapped inside that menu so arrows never jump behind it.
-  const openMenu = !errOverlay && [...root.querySelectorAll('.floating-menu')].find((m) => {
-    const r = m.getBoundingClientRect();
-    return r.width > 4 && r.height > 4 && getComputedStyle(m).visibility !== 'hidden' && getComputedStyle(m).display !== 'none';
-  });
+  const openMenu = !errOverlay && tvFindOpenMenu(root);
   const scope = errOverlay || openMenu || root;
   for (const el of scope.querySelectorAll(TV_CTRL_SEL)) {
     const r = el.getBoundingClientRect();
@@ -278,6 +282,20 @@ function tvFirstControl(root) {
   const ctrls = tvVisibleControls(root);
   return ctrls.length ? ctrls[0].el : null;
 }
+function tvTopQuickControl(root) {
+  if (!root) return null;
+  const btns = [...root.querySelectorAll('.top-bar-quick-actions .ply-action-btn, .top-bar-quick-actions .quick-top-btn')];
+  for (const el of btns) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 4 && r.height > 4) {
+      const cs = getComputedStyle(el);
+      if (cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity || '1') >= 0.05) {
+        return el;
+      }
+    }
+  }
+  return tvFirstControl(root);
+}
 
 export default function VideoPlayer({ movie, onClose, isMinimized = false, onMinimizeRequest = null }) {
   const videoRef = useRef(null);
@@ -288,6 +306,11 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   const fileInputRef = useRef(null);
   const tapTimerRef = useRef(null);
   const menusOpenRef = useRef(false);
+  const showControlsRef = useRef(true);
+  const lastMenuTriggerRef = useRef(null);
+  const seekHintTimeoutRef = useRef(null);
+  const rafCleanupRef = useRef(0);
+  const handlePlayerBackRef = useRef(null);
 
   // Touch tracking refs
   const touchStartRef = useRef({ x: 0, y: 0, time: 0, isBrightness: false, isVolume: false, startVal: 0, isGestureActive: false, hasMoved: false });
@@ -821,6 +844,14 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       showAudioMenu || showSubtitleMenu || showSpeedMenu || showQualityMenu || showViewMenu;
   }, [showAudioMenu, showSubtitleMenu, showSpeedMenu, showQualityMenu, showViewMenu]);
 
+  useEffect(() => {
+    showControlsRef.current = showControls;
+  }, [showControls]);
+
+  useEffect(() => () => {
+    if (seekHintTimeoutRef.current) clearTimeout(seekHintTimeoutRef.current);
+  }, []);
+
   const closeAllMenus = useCallback(() => {
     setShowAudioMenu(false);
     setShowSubtitleMenu(false);
@@ -828,6 +859,68 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     setShowQualityMenu(false);
     setShowViewMenu(false);
   }, []);
+
+  // Restore TV remote focus back to the icon button that opened a popup menu
+  // (or modal) instead of dropping focus to <body>.
+  const restoreMenuTriggerFocus = useCallback(() => {
+    if (!document.documentElement.classList.contains('tv-mode')) {
+      lastMenuTriggerRef.current = null;
+      return;
+    }
+    const target = lastMenuTriggerRef.current;
+    lastMenuTriggerRef.current = null;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const pr = containerRef.current || document.querySelector('.pro-player-root');
+        if (!pr) return;
+        if (target && pr.contains(target) && typeof target.focus === 'function') {
+          target.focus({ preventScroll: true });
+          return;
+        }
+        const fallback = tvTopQuickControl(pr);
+        if (fallback) fallback.focus({ preventScroll: true });
+      });
+    });
+  }, []);
+
+  const closeMenusAndRestoreFocus = useCallback(() => {
+    closeAllMenus();
+    restoreMenuTriggerFocus();
+  }, [closeAllMenus, restoreMenuTriggerFocus]);
+
+  // On TV, move focus directly onto the active/first option whenever a player
+  // popup menu opens (MovieBoxTV Settings UX — no guessing where focus went).
+  useEffect(() => {
+    const anyOpen = showAudioMenu || showSubtitleMenu || showSpeedMenu || showQualityMenu || showViewMenu;
+    if (!anyOpen || !document.documentElement.classList.contains('tv-mode')) return undefined;
+    const raf1 = requestAnimationFrame(() => {
+      const raf2 = requestAnimationFrame(() => {
+        const pr = containerRef.current || document.querySelector('.pro-player-root');
+        const openMenu = tvFindOpenMenu(pr);
+        if (!openMenu) return;
+        if (!lastMenuTriggerRef.current) {
+          const expandedBtn = pr.querySelector('.menu-anchor button[aria-expanded="true"]');
+          if (expandedBtn) lastMenuTriggerRef.current = expandedBtn;
+        }
+        const preferred =
+          openMenu.querySelector('.menu-option.selected') ||
+          openMenu.querySelector('.ply-sleep-option.is-selected') ||
+          openMenu.querySelector(TV_CTRL_SEL);
+        if (preferred && typeof preferred.focus === 'function') {
+          preferred.focus({ preventScroll: true });
+          preferred.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+        }
+      });
+      rafCleanupRef.current = raf2;
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (rafCleanupRef.current) {
+        cancelAnimationFrame(rafCleanupRef.current);
+        rafCleanupRef.current = 0;
+      }
+    };
+  }, [showAudioMenu, showSubtitleMenu, showSpeedMenu, showQualityMenu, showViewMenu]);
 
   // ---- Miniplayer (shell-owned flag, player-owned skin) --------------------
   // isMinimized / onMinimizeRequest are the App shell's contract (new props).
@@ -923,13 +1016,66 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         closeAllMenus();
       }
     };
-    controlsTimeoutRef.current = setTimeout(tick, 3500);
+    const hideMs = document.documentElement.classList.contains('tv-mode') ? 4500 : 3500;
+    controlsTimeoutRef.current = setTimeout(tick, hideMs);
   }, [closeAllMenus]);
 
   const triggerShowControls = useCallback(() => {
     setShowControls(true);
     armControlsTimeout();
   }, [armControlsTimeout]);
+
+  const flashSeekHint = useCallback((zone, delta) => {
+    if (seekHintTimeoutRef.current) clearTimeout(seekHintTimeoutRef.current);
+    setSeekHint({ zone, delta });
+    seekHintTimeoutRef.current = setTimeout(() => {
+      seekHintTimeoutRef.current = null;
+      setSeekHint(null);
+    }, 700);
+  }, []);
+
+  // Unified one-level Back handler shared by keyboard Escape/keyCode 4 AND
+  // Capacitor hardware backButton (TvApp.jsx / App.jsx call window.__vfPlayerBack).
+  // Returns true when Back was consumed inside the player; false means exit.
+  const handlePlayerBack = useCallback(() => {
+    if (showModalRef.current) {
+      setShowOnlineSubModal(false);
+      restoreMenuTriggerFocus();
+      triggerShowControls();
+      return true;
+    }
+    if (menusOpenRef.current) {
+      closeMenusAndRestoreFocus();
+      triggerShowControls();
+      return true;
+    }
+    if (document.documentElement.classList.contains('tv-mode')) {
+      const pr = containerRef.current || document.querySelector('.pro-player-root');
+      if (pr) {
+        if (pr.querySelector('.player-error-overlay')) return false;
+        const ae = document.activeElement;
+        const onControl = !!(ae && ae !== document.body && pr.contains(ae) && ae.closest(TV_CTRL_SEL));
+        if (onControl) {
+          // SETTINGS -> INITIAL: release control focus without exiting playback.
+          ae.blur();
+          triggerShowControls();
+          return true;
+        }
+      }
+    }
+    return false;
+  }, [closeMenusAndRestoreFocus, restoreMenuTriggerFocus, triggerShowControls]);
+
+  useEffect(() => {
+    handlePlayerBackRef.current = handlePlayerBack;
+  }, [handlePlayerBack]);
+
+  useEffect(() => {
+    window.__vfPlayerBack = () => Boolean(handlePlayerBackRef.current && handlePlayerBackRef.current());
+    return () => {
+      delete window.__vfPlayerBack;
+    };
+  }, []);
 
   // ---- Feature 2: sleep timer -------------------------------------------
   // Session-only deadline; the 1s interval only reads the clock, so a
@@ -994,8 +1140,9 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       flashSleepToast(`Sleep timer: ${minutes} min`);
     }
     setShowQualityMenu(false);
+    restoreMenuTriggerFocus();
     triggerShowControls();
-  }, [clearSleepTimer, flashSleepToast, triggerShowControls]);
+  }, [clearSleepTimer, flashSleepToast, restoreMenuTriggerFocus, triggerShowControls]);
 
   // Expiry tick. Only armed for a minutes-based timer; the guard makes expiry
   // run exactly once even if a stale tick races the state clear.
@@ -1213,9 +1360,11 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       video.playbackRate = speed;
       setPlaybackSpeed(speed);
       setShowSpeedMenu(false);
+      flashSleepToast(speed === 1.0 ? 'Speed: Normal (1.0x)' : `Speed: ${speed}x`);
     }
+    restoreMenuTriggerFocus();
     triggerShowControls();
-  }, [triggerShowControls]);
+  }, [flashSleepToast, restoreMenuTriggerFocus, triggerShowControls]);
 
   // Portrait size control: the stored `viewMode` belongs to landscape (writing
   // it from portrait would change what landscape opens with next time), so a
@@ -1269,6 +1418,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   const handleQualityChange = useCallback((q) => {
     if (q === selectedQuality) {
       setShowQualityMenu(false);
+      restoreMenuTriggerFocus();
       return;
     }
     // Preserve the playback position across the reload (same mechanism the
@@ -1283,11 +1433,11 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     }
     setSelectedQuality(q);
     setShowQualityMenu(false);
+    restoreMenuTriggerFocus();
     const pool = isOnlineMovieRef.current ? ONLINE_QUALITY_OPTIONS : QUALITY_OPTIONS;
     const found = pool.find(item => item.id === q);
-    setViewToast(found ? `Quality: ${found.label}` : q);
-    setTimeout(() => setViewToast(null), 1400);
-  }, [selectedQuality]);
+    flashSleepToast(found ? `Quality: ${found.label}` : q);
+  }, [selectedQuality, flashSleepToast, restoreMenuTriggerFocus]);
 
   // Fullscreen Handler - Guaranteed 1-Click Toggle
   const toggleFullscreen = useCallback(() => {
@@ -2225,59 +2375,109 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.target.tagName === 'INPUT' || showOnlineSubModal) return;
-
       // Remote/browser Back + Android TV DPAD keyCode normalization:
       // MiTV / Fire TV / webOS (461) / Tizen (10009) often report keyCode 19-23,
       // 66, or 4 with no useful e.key ("Unidentified").
       const kc = e.keyCode;
       const isBackKey = e.key === 'Escape' || e.key === 'Back' || e.key === 'BrowserBack' ||
         e.key === 'GoBack' || kc === 4 || kc === 461 || kc === 10009;
-      let key = isBackKey ? 'escape' : (e.key || '').toLowerCase();
-      if (!isBackKey) {
-        if (key === 'up' || kc === 19) key = 'arrowup';
-        else if (key === 'down' || kc === 20) key = 'arrowdown';
-        else if (key === 'left' || kc === 21) key = 'arrowleft';
-        else if (key === 'right' || kc === 22) key = 'arrowright';
-        else if (key === 'ok' || key === 'center' || key === 'select' || kc === 23 || kc === 66) key = 'enter';
+
+      // Always handle Back for modals/menus before input/modal short-circuit
+      if (isBackKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (handlePlayerBack()) return;
+        onClose();
+        return;
       }
 
-      // ---- TV remote: reach the player chrome with the D-pad --------------
-      // tv.js hands every key to the player while it is mounted, so focus
-      // navigation for the player's own buttons lives here: Down with nothing
-      // focused reveals the controls and focuses Play/Pause (or inside an open
-      // menu); arrows move between visible controls (trapped inside any open
-      // menu); Enter/DPAD_CENTER clicks the focused control; Back/Escape closes
-      // the open menu, else releases focus, else closes the player.
+      if (e.target.tagName === 'INPUT' || showOnlineSubModal) return;
+
+      let key = (e.key || '').toLowerCase();
+      if (key === 'up' || kc === 19) key = 'arrowup';
+      else if (key === 'down' || kc === 20) key = 'arrowdown';
+      else if (key === 'left' || kc === 21) key = 'arrowleft';
+      else if (key === 'right' || kc === 22) key = 'arrowright';
+      else if (key === 'ok' || key === 'center' || key === 'select' || kc === 23 || kc === 66) key = 'enter';
+
+      // ---- TV remote 3-state machine (HIDDEN / INITIAL / SETTINGS) --------
+      // Hardware TV remotes already have dedicated Volume +/- buttons, so
+      // D-pad Up/Down/Left/Right NEVER adjust volume in tv-mode.
+      //  - HIDDEN: Up wakes to INITIAL; Down opens controls + focuses Play/Pause;
+      //            Left/Right seek ±10s with seek hint; OK toggles Play/Pause.
+      //  - INITIAL: Up focuses top quick-actions (Audio/Quality/Speed/Subtitles);
+      //             Down focuses Play/Pause; Left/Right seek ±10s; OK toggles Play/Pause.
+      //  - SETTINGS (control focused / menu open / error overlay):
+      //             Arrows move strictly between visible controls (trapped inside
+      //             open menus & error overlays); Back steps back one level.
       if (document.documentElement.classList.contains('tv-mode')) {
-        const pr = document.querySelector('.pro-player-root');
+        const pr = containerRef.current || document.querySelector('.pro-player-root');
         if (pr) {
           const ae = document.activeElement;
-          const openMenu = [...pr.querySelectorAll('.floating-menu')].find((m) => {
-            const r = m.getBoundingClientRect();
-            return r.width > 4 && r.height > 4 && getComputedStyle(m).visibility !== 'hidden' && getComputedStyle(m).display !== 'none';
-          });
+          const errOverlay = pr.querySelector('.player-error-overlay');
+          const openMenu = !errOverlay ? tvFindOpenMenu(pr) : null;
           const onControl = !!(ae && ae !== document.body && pr.contains(ae) && ae.closest(TV_CTRL_SEL));
           const tvDir = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
-          if (key === 'escape') {
-            if (menusOpenRef.current) { e.preventDefault(); closeAllMenus(); return; }
-            if (onControl) { e.preventDefault(); ae.blur(); triggerShowControls(); return; }
-            // nothing focused: fall through to the normal close-player handler
-          } else if (openMenu && tvDir) {
-            e.preventDefault();
-            triggerShowControls();
-            if (!openMenu.contains(ae)) {
-              const firstOpt = tvVisibleControls(pr)[0]?.el;
-              if (firstOpt) firstOpt.focus({ preventScroll: true });
-            } else {
-              const next = tvNextControl(pr, ae, tvDir[0], tvDir[1]);
-              if (next) {
-                next.focus({ preventScroll: true });
-                next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+          const isOk = key === 'enter' || key === ' ' || key === 'select';
+
+          if (errOverlay) {
+            if (tvDir) {
+              e.preventDefault();
+              if (!errOverlay.contains(ae)) {
+                const firstErr = tvFirstControl(pr);
+                if (firstErr) firstErr.focus({ preventScroll: true });
+              } else {
+                const next = tvNextControl(pr, ae, tvDir[0], tvDir[1]);
+                if (next) next.focus({ preventScroll: true });
+              }
+            } else if (isOk) {
+              const target = errOverlay.contains(ae) && ae.closest(TV_CTRL_SEL) ? ae : tvFirstControl(pr);
+              if (target) {
+                const tag = (target.tagName || '').toUpperCase();
+                if (target === ae && (tag === 'BUTTON' || tag === 'A') && kc !== 23 && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) return;
+                e.preventDefault();
+                target.click();
               }
             }
             return;
-          } else if (onControl) {
+          }
+
+          if (openMenu) {
+            if (tvDir) {
+              e.preventDefault();
+              triggerShowControls();
+              if (!openMenu.contains(ae)) {
+                const firstOpt =
+                  openMenu.querySelector('.menu-option.selected') ||
+                  openMenu.querySelector('.ply-sleep-option.is-selected') ||
+                  tvVisibleControls(pr)[0]?.el;
+                if (firstOpt) {
+                  firstOpt.focus({ preventScroll: true });
+                  firstOpt.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+                }
+              } else {
+                const next = tvNextControl(pr, ae, tvDir[0], tvDir[1]);
+                if (next) {
+                  next.focus({ preventScroll: true });
+                  next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+                }
+              }
+              return;
+            }
+            if (isOk) {
+              const tag = (ae?.tagName || '').toUpperCase();
+              if (openMenu.contains(ae) && (tag === 'BUTTON' || tag === 'A') && kc !== 23 && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) return;
+              e.preventDefault();
+              const target = openMenu.contains(ae) && ae.closest(TV_CTRL_SEL)
+                ? ae
+                : (openMenu.querySelector('.menu-option.selected') || tvVisibleControls(pr)[0]?.el);
+              if (target) target.click();
+              return;
+            }
+            return;
+          }
+
+          if (onControl) {
             if (tvDir) {
               e.preventDefault();
               triggerShowControls();
@@ -2288,14 +2488,47 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
               }
               return;
             }
-            if (key === 'enter' || key === ' ' || key === 'select') {
+            if (isOk) {
               const tag = (ae.tagName || '').toUpperCase();
               if ((tag === 'BUTTON' || tag === 'A') && kc !== 23 && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) return; // native click
               e.preventDefault();
               ae.click();
               return;
             }
-          } else if (key === 'arrowdown') {
+            if (key === 'mediaplaypause' || key === 'mediaplay' || key === 'mediapause') {
+              e.preventDefault();
+              triggerShowControls();
+              togglePlay();
+              return;
+            }
+            if (key === 'mediarewind' || key === 'mediafastforward') {
+              e.preventDefault();
+              const delta = key === 'mediarewind' ? -SEEK_STEP : SEEK_STEP;
+              triggerShowControls();
+              seekBy(delta);
+              flashSeekHint(delta < 0 ? 'left' : 'right', delta);
+              return;
+            }
+            return;
+          }
+
+          // HIDDEN or INITIAL (no control focused, no menu open)
+          if (key === 'arrowup') {
+            e.preventDefault();
+            const wasVisible = showControlsRef.current;
+            triggerShowControls();
+            if (wasVisible) {
+              // INITIAL -> SETTINGS: focus top quick-actions bar (Audio/Quality/Speed/Subtitles)
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                  const topBtn = tvTopQuickControl(pr);
+                  if (topBtn) topBtn.focus({ preventScroll: true });
+                });
+              });
+            }
+            return;
+          }
+          if (key === 'arrowdown') {
             e.preventDefault();
             triggerShowControls();
             // React renders the controls asynchronously — focus after the
@@ -2309,6 +2542,28 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
             });
             return;
           }
+          if (key === 'arrowleft' || key === 'mediarewind') {
+            e.preventDefault();
+            triggerShowControls();
+            seekBy(-SEEK_STEP);
+            flashSeekHint('left', -SEEK_STEP);
+            return;
+          }
+          if (key === 'arrowright' || key === 'mediafastforward') {
+            e.preventDefault();
+            triggerShowControls();
+            seekBy(SEEK_STEP);
+            flashSeekHint('right', SEEK_STEP);
+            return;
+          }
+          if (isOk || key === 'mediaplaypause' || key === 'mediaplay' || key === 'mediapause') {
+            e.preventDefault();
+            triggerShowControls();
+            togglePlay();
+            return;
+          }
+          // Never allow other keys to fall through to volume adjustment on TV.
+          return;
         }
       }
 
@@ -2343,12 +2598,12 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         case 'arrowup':
           e.preventDefault();
           triggerShowControls();
-          adjustVolume(0.1);
+          if (!document.documentElement.classList.contains('tv-mode')) adjustVolume(0.1);
           break;
         case 'arrowdown':
           e.preventDefault();
           triggerShowControls();
-          adjustVolume(-0.1);
+          if (!document.documentElement.classList.contains('tv-mode')) adjustVolume(-0.1);
           break;
         case 'f':
           e.preventDefault();
@@ -2365,14 +2620,6 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
           triggerShowControls();
           cycleViewMode();
           break;
-        case 'escape':
-          e.preventDefault();
-          if (menusOpenRef.current) {
-            closeAllMenus();
-          } else {
-            onClose();
-          }
-          break;
         default:
           break;
       }
@@ -2380,7 +2627,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seekBy, adjustVolume, toggleFullscreen, toggleMute, cycleViewMode, onClose, showOnlineSubModal, closeAllMenus, triggerShowControls]);
+  }, [togglePlay, seekBy, adjustVolume, toggleFullscreen, toggleMute, cycleViewMode, onClose, showOnlineSubModal, handlePlayerBack, triggerShowControls, flashSeekHint]);
 
   // Fullscreen & Orientation Listeners
   useEffect(() => {
@@ -3581,6 +3828,7 @@ const ISO_LANG_MAP = {
               className={`ply-action-btn ${selectedAudioIndex !== null ? 'is-active' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!showAudioMenu) lastMenuTriggerRef.current = e.currentTarget;
                 setShowAudioMenu(!showAudioMenu);
                 setShowQualityMenu(false);
                 setShowSubtitleMenu(false);
@@ -3616,6 +3864,8 @@ const ISO_LANG_MAP = {
                         if (v && v.currentTime > 1) audioResumeRef.current = v.currentTime;
                         setSelectedAudioIndex(vi === 0 ? null : vi);
                         setShowAudioMenu(false);
+                        flashSleepToast(`Audio: ${ver.language}`);
+                        restoreMenuTriggerFocus();
                         triggerShowControls();
                       }}
                     >
@@ -3630,6 +3880,8 @@ const ISO_LANG_MAP = {
                       onClick={() => {
                         setSelectedAudioIndex(null);
                         setShowAudioMenu(false);
+                        flashSleepToast('Audio: Default');
+                        restoreMenuTriggerFocus();
                         triggerShowControls();
                       }}
                     >
@@ -3643,6 +3895,8 @@ const ISO_LANG_MAP = {
                         onClick={() => {
                           setSelectedAudioIndex(trk.index);
                           setShowAudioMenu(false);
+                          flashSleepToast(`Audio: ${trk.label}`);
+                          restoreMenuTriggerFocus();
                           triggerShowControls();
                         }}
                       >
@@ -3662,6 +3916,7 @@ const ISO_LANG_MAP = {
               className={`ply-action-btn ${showQualityMenu ? 'is-active' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!showQualityMenu) lastMenuTriggerRef.current = e.currentTarget;
                 setShowQualityMenu(!showQualityMenu);
                 setShowAudioMenu(false);
                 setShowSubtitleMenu(false);
@@ -3688,7 +3943,6 @@ const ISO_LANG_MAP = {
                       className={`menu-option ${isSelected ? 'selected' : ''}`}
                       onClick={() => {
                         handleQualityChange(q.id);
-                        setShowQualityMenu(false);
                         triggerShowControls();
                       }}
                     >
@@ -3742,6 +3996,7 @@ const ISO_LANG_MAP = {
               className="ply-action-btn"
               onClick={(e) => {
                 e.stopPropagation();
+                if (!showSpeedMenu) lastMenuTriggerRef.current = e.currentTarget;
                 setShowSpeedMenu(!showSpeedMenu);
                 setShowQualityMenu(false);
                 setShowAudioMenu(false);
@@ -3781,6 +4036,7 @@ const ISO_LANG_MAP = {
               className={`ply-action-btn ${activeSubtitle.type !== 'none' ? 'is-active' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!showSubtitleMenu) lastMenuTriggerRef.current = e.currentTarget;
                 setShowSubtitleMenu(!showSubtitleMenu);
                 setShowQualityMenu(false);
                 setShowAudioMenu(false);
@@ -3844,6 +4100,8 @@ const ISO_LANG_MAP = {
                         rememberSubtitleChoice(null, 'off');
                         setActiveSubtitle({ type: 'none', label: 'Off' });
                         setShowSubtitleMenu(false);
+                        flashSleepToast('Subtitles: Off');
+                        restoreMenuTriggerFocus();
                         triggerShowControls();
                       }}
                     >
@@ -3863,6 +4121,8 @@ const ISO_LANG_MAP = {
                           rememberSubtitleChoice(sub.label, 'on');
                           setActiveSubtitle({ type: 'embedded', index: sub.index, label: sub.label });
                           setShowSubtitleMenu(false);
+                          flashSleepToast(`Subtitles: ${sub.label}`);
+                          restoreMenuTriggerFocus();
                           triggerShowControls();
                         }}
                       >
@@ -3883,6 +4143,8 @@ const ISO_LANG_MAP = {
                           rememberSubtitleChoice(cs.label, 'on');
                           setActiveSubtitle(cs);
                           setShowSubtitleMenu(false);
+                          flashSleepToast(`Subtitles: ${cs.label}`);
+                          restoreMenuTriggerFocus();
                           triggerShowControls();
                         }}
                       >
@@ -4074,14 +4336,14 @@ const ISO_LANG_MAP = {
 
         {/* Online Subtitle Search Modal */}
       {showOnlineSubModal && (
-        <div className="online-sub-modal-backdrop" onClick={() => setShowOnlineSubModal(false)}>
+        <div className="online-sub-modal-backdrop" onClick={() => { setShowOnlineSubModal(false); restoreMenuTriggerFocus(); }}>
           <div className="online-sub-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="online-sub-header">
               <div>
                 <h3>Search Online Subtitles</h3>
                 <span className="sub-modal-desc">Search &amp; download multilingual subtitles directly for {media.title}</span>
               </div>
-              <button className="modal-close-icon" onClick={() => setShowOnlineSubModal(false)} aria-label="Close subtitle search">
+              <button className="modal-close-icon" onClick={() => { setShowOnlineSubModal(false); restoreMenuTriggerFocus(); }} aria-label="Close subtitle search">
                 <X size={18} />
               </button>
             </div>

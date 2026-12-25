@@ -190,7 +190,6 @@ html.tv-mode .lang-hub-card:focus,
 html.tv-mode .hist-row-media:focus,
 html.tv-mode .pro-player-root button:focus,
 html.tv-mode .pro-player-root [role="button"]:focus,
-html.tv-mode .pro-player-root .menu-option:focus,
 html.tv-mode .sr-panel button:focus,
 html.tv-mode .sr-tv-key:focus,
 html.tv-mode .det-modal-overlay button:focus,
@@ -199,6 +198,30 @@ html.tv-mode .cw-modal-overlay button:focus {
   outline-offset: 2px !important;
   box-shadow: 0 0 0 6px #e50914 !important;
   z-index: 20 !important;
+}
+
+/* TV player popup menus (Quality / Audio / Speed / Subtitles / Sleep):
+   high-contrast inset highlight so focus never clips at scrollable edges. */
+html.tv-mode .pro-player-root .floating-menu {
+  padding: 10px !important;
+  gap: 6px !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  background: #0b0e15 !important;
+}
+
+html.tv-mode .pro-player-root .floating-menu .menu-option:focus,
+html.tv-mode .pro-player-root .floating-menu .ply-sleep-option:focus,
+html.tv-mode .pro-player-root .floating-menu .sub-action-pill:focus {
+  background: #e50914 !important;
+  color: #ffffff !important;
+  outline: 3px solid #ffffff !important;
+  outline-offset: -1px !important;
+  box-shadow: none !important;
+  z-index: 20 !important;
+}
+
+html.tv-mode .pro-player-root .floating-menu .menu-option:focus .check-icon {
+  color: #ffffff !important;
 }
 
 /* Search results pane: unmistakably highlight the selected row on TV. */
