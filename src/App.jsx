@@ -67,6 +67,7 @@ import { getMediaPoster, formatCleanTitle } from './utils/mediaUtils';
 import { isCompactCatalog, expandCompactCatalog } from './catalogCompact';
 import { startCwSync } from './watchHistory.js';
 import Poster from './components/Poster';
+import TvApp from './tv/TvApp';
 
 /**
  * Home shelf series card — the unified home rows fold a few web series into
@@ -681,6 +682,8 @@ export default function App() {
   }, [activePlayingMovie, showUpdateModal, isCwSyncOpen, selectedMovieForDetails, selectedSeriesForDetails, isSearchOpen, isHistoryOpen, isDownloadsOpen, activeTab, restoreDetailFocus]);
 
   useEffect(() => {
+    // Dedicated TV shell (TvApp.jsx) owns Android TV hardware Back.
+    if (IS_TV) return undefined;
     let listenerPromise = null;
     try {
       listenerPromise = CapApp.addListener('backButton', () => {
@@ -1944,6 +1947,51 @@ function _isExcludedItemImpl(t) {
     }
     return shelves;
   }, [unifiedCatalog, itemHasPoster]);
+
+  if (IS_TV) {
+    return (
+      <TvApp
+        VideoPlayer={VideoPlayer}
+        PlayerBoot={PlayerBoot}
+        allCatalogMovies={allCatalogMovies}
+        allCatalogSeries={allCatalogSeries}
+        unifiedCatalog={unifiedCatalog}
+        heroSpotlightMovies={heroSpotlightMovies}
+        continueWatchingList={continueWatchingList}
+        freshReleasesShelf={freshReleasesShelf}
+        top10Movies={top10Movies}
+        recentlyAddedShelf={recentlyAddedShelf}
+        indianMoviesShelf={indianMoviesShelf}
+        holidayShelf={holidayShelf}
+        homeGenreShelves={homeGenreShelves}
+        watchlist={watchlist}
+        watchlistMovies={watchlistMovies}
+        genresList={GENRE_RULES}
+        languagesList={LANGUAGE_CARDS}
+        onToggleWatchlist={toggleWatchlist}
+        onPlayAnyMedia={handlePlayAnyMedia}
+        onPlayEpisode={handlePlayEpisode}
+        onResumeWatch={handleResumeWatch}
+        activePlayingMovie={activePlayingMovie}
+        onClosePlayer={() => {
+          setPlayerMinimized(false);
+          setActivePlayingMovie(null);
+        }}
+        onRescan={handleRescan}
+        isRescanning={isRescanning}
+        isOnline={isOnline}
+        loadError={loadError}
+        onRetryConnection={() => { setLoadError(false); fetchMovies(); fetchCatalog(true); }}
+        supportCode={getSupportCode()}
+        availableUpdate={availableUpdate}
+        showUpdateModal={showUpdateModal}
+        onOpenUpdate={() => setShowUpdateModal(true)}
+        onCloseUpdate={() => setShowUpdateModal(false)}
+        onHistoryChanged={() => setCwSyncTick(Date.now())}
+        catalogReady={Boolean(movies.length || onlineTitles.length)}
+      />
+    );
+  }
 
   return (
     <div className="cine-platform-root">

@@ -282,6 +282,7 @@ export function useTvNavigation() {
     let bootTries = 0;
     const scheduleBootFocus = () => {
       bootFocus = setTimeout(() => {
+        if (html.classList.contains('tv-app-shell')) return;
         if (document.activeElement && document.activeElement !== document.body) return;
         const primary =
           document.querySelector('.det-page .det-play-primary-btn') ||
@@ -317,6 +318,9 @@ export function useTvNavigation() {
 
     let rafPending = false;
     const onKeyDown = (e) => {
+      // Dedicated 10-foot TV shell (web/src/tv/TvApp.jsx) owns all navigation
+      // and focus state when mounted — never fight it with DOM scraping.
+      if (html.classList.contains('tv-app-shell')) return;
       const dir = normalizeDirection(e);
       const active = document.activeElement;
       // Not in TV mode yet: only a D-pad direction from a TV-like environment
