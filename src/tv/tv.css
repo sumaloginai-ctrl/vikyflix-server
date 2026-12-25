@@ -764,6 +764,37 @@ html.tv-app-shell .tvx-card.is-tv-focus .tvx-card-media,
   max-width: 480px;
 }
 
+/* ==================== LANGUAGES POSTER SHELVES ==================== */
+
+.tvx-lang-page {
+  min-height: 100vh;
+  padding: var(--tvx-pad-y) 0 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tvx-lang-header {
+  padding: 0 var(--tvx-pad-x) 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tvx-lang-code-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(229, 9, 20, 0.22);
+  border: 1px solid rgba(229, 9, 20, 0.48);
+  color: #ff9aa0;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.25;
+}
+
 /* ==================== GENRES & LANGUAGES DIRECTORY ==================== */
 
 .tvx-dir-grid {

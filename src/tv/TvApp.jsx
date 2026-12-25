@@ -5,7 +5,6 @@ import {
   Home,
   Film,
   Tv,
-  LayoutGrid,
   Globe,
   Bookmark,
   History,
@@ -17,14 +16,14 @@ import VikyFlixLogo from '../components/VikyFlixLogo';
 import AppUpdateModal from '../components/AppUpdateModal';
 import TvHome from './TvHome';
 import TvGridView from './TvGridView';
-import TvDirectoryView from './TvDirectoryView';
+import TvLanguagesView from './TvLanguagesView';
 import TvDetailsView from './TvDetailsView';
 import TvSearchView from './TvSearchView';
 import TvHistoryView from './TvHistoryView';
 import { getTvAction, getItemGenres, getItemLanguages, focusEl } from './tvKeys';
 import './tv.css';
 
-const TOP_TABS = ['search', 'home', 'movies', 'series', 'genres', 'languages', 'watchlist', 'history'];
+const TOP_TABS = ['search', 'home', 'movies', 'series', 'languages', 'watchlist', 'history'];
 
 /**
  * TvApp — Dedicated 10-foot Android TV application shell.
@@ -113,7 +112,6 @@ export default function TvApp({
       { id: 'home', label: 'Home', icon: Home },
       { id: 'movies', label: 'Movies', icon: Film },
       { id: 'series', label: 'Series', icon: Tv },
-      { id: 'genres', label: 'Genres', icon: LayoutGrid },
       { id: 'languages', label: 'Languages', icon: Globe },
       { id: 'watchlist', label: 'My List', icon: Bookmark, badge: watchlist.length || 0 },
       { id: 'history', label: 'History', icon: History }
@@ -206,36 +204,26 @@ export default function TvApp({
     return out;
   }, [continueWatchingList, freshReleasesShelf, top10Movies, recentlyAddedShelf, indianMoviesShelf, holidayShelf, homeGenreShelves, unifiedCatalog, allCatalogMovies]);
 
-  const genreTiles = useMemo(() => genresList.map((g) => {
-    const target = String(g.id || '').toLowerCase();
-    const items = unifiedCatalog.filter((m) =>
-      getItemGenres(m).some((x) => x.toLowerCase() === target)
-    );
-    return {
-      id: g.id,
-      label: g.label,
-      code: g.id.slice(0, 3).toUpperCase(),
-      bg: g.color,
-      sub: items.length + (items.length === 1 ? ' title' : ' titles'),
-      items
-    };
-  }), [genresList, unifiedCatalog]);
-
-  const languageTiles = useMemo(() => languagesList.map((l) => {
+  // Build real horizontal poster shelves per language (replaces flat tiles).
+  // Matches the owner's preference: browse actual movies & series directly
+  // under Tamil, Telugu, English, Hindi, Malayalam, Kannada, and Korean.
+  const languageShelves = useMemo(() => languagesList.map((l) => {
     const target = String(l.name || '').toLowerCase();
-    const items = unifiedCatalog.filter((m) =>
+    const allItems = unifiedCatalog.filter((m) =>
       getItemLanguages(m).some((x) => x.toLowerCase() === target) ||
       String(m.originalLanguage || '').toLowerCase() === target
     );
     return {
-      id: l.name,
-      label: l.name,
+      id: 'lang-' + target,
+      title: l.label || l.name,
+      shortTitle: l.name,
       code: l.code,
-      bg: l.bg,
-      sub: l.label + ' \u00B7 ' + items.length,
-      items
+      items: allItems.slice(0, 12),
+      fullItems: allItems.slice(0, 240),
+      subtitle: allItems.length + (allItems.length === 1 ? ' title' : ' titles'),
+      onSeeAll: allItems.length > 12
     };
-  }), [languagesList, unifiedCatalog]);
+  }).filter((s) => s.items.length > 0), [languagesList, unifiedCatalog]);
 
   const openDetails = useCallback((item, callerFocus) => {
     if (!item) return;
@@ -538,34 +526,15 @@ export default function TvApp({
       );
     }
 
-    if (tab === 'genres') {
-      return (
-        <TvDirectoryView
-          key="tab-genres"
-          eyebrow="GENRE UNIVERSE"
-          title="Browse by Genre"
-          cols={5}
-          tiles={genreTiles}
-          isActive={viewActive}
-          initialFocus={tabFocusMap.genres || null}
-          onSelectTile={(tile, f) => openGrid({ title: tile.label, subtitle: tile.sub, items: tile.items, showFilters: true }, f)}
-          onRequestRail={openRail}
-          registerKeyHandler={viewActive ? registerKeyHandler : null}
-        />
-      );
-    }
-
     if (tab === 'languages') {
       return (
-        <TvDirectoryView
+        <TvLanguagesView
           key="tab-languages"
-          eyebrow="REGIONAL CINEMA"
-          title="Browse by Language"
-          cols={4}
-          tiles={languageTiles}
+          shelves={languageShelves}
           isActive={viewActive}
           initialFocus={tabFocusMap.languages || null}
-          onSelectTile={(tile, f) => openGrid({ title: tile.label, subtitle: tile.sub, items: tile.items, showFilters: true }, f)}
+          onOpenDetails={(item, f) => openDetails(item, f)}
+          onSeeAll={(shelf, f) => openGrid({ title: shelf.title, subtitle: shelf.subtitle, items: shelf.fullItems, showFilters: true }, f)}
           onRequestRail={openRail}
           registerKeyHandler={viewActive ? registerKeyHandler : null}
         />
