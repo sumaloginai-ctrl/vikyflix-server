@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 127,
-    versionName: '2.14.0',
+    versionCode: 128,
+    versionName: '2.14.1',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.0 — Complete Android TV redesign (2.14.0): dedicated 10-foot TV app architecture separate from mobile/desktop with expandable left navigation rail, live cinema preview stage, unclipped 5-column Browse and See All grids with guaranteed focus, 4-column Genre and Language directories, full-bleed Movie/Series details, and side-by-side TV Search.'
-      : 'MovieFlix 2.14.0 — Complete Android TV redesign (2.14.0): dedicated 10-foot TV app architecture separate from mobile/desktop with expandable left navigation rail, live cinema preview stage, unclipped 5-column Browse and See All grids with guaranteed focus, 4-column Genre and Language directories, full-bleed Movie/Series details, and side-by-side TV Search.'
+      ? 'MovieFlix TV 2.14.1 — TV player remote fix: Back closes Quality/Audio/Speed/Subtitles menus one level at a time instead of exiting playback, D-pad Up/Down navigates controls instead of changing volume, menus auto-focus active option and restore focus on close.'
+      : 'MovieFlix 2.14.1 — TV player remote fix: Back closes Quality/Audio/Speed/Subtitles menus one level at a time instead of exiting playback, D-pad Up/Down navigates controls instead of changing volume, menus auto-focus active option and restore focus on close.'
   });
 });
 
