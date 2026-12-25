@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 136,
-    versionName: '2.14.9',
+    versionCode: 137,
+    versionName: '2.14.10',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.9 — Complete studio-grade MovieFlix TV rebrand using Nano Banana 3D artwork: Brushed Titanium and Satin Champagne-Gold M logo, theatrical 30fps MP4 opening ident (tv-intro.mp4) with spotlight, golden bevel sweep, anamorphic flare and Hollywood cinema sound, Smoked-Obsidian and Champagne-Gold TV UI palette, and matching TV launcher banner and icons. Preserves TV-only 4K playback and fast See All posters.'
-      : 'MovieFlix 2.14.9 — Complete studio-grade MovieFlix TV rebrand using Nano Banana 3D artwork: Brushed Titanium and Satin Champagne-Gold M logo, theatrical 30fps MP4 opening ident (tv-intro.mp4) with spotlight, golden bevel sweep, anamorphic flare and Hollywood cinema sound, Smoked-Obsidian and Champagne-Gold TV UI palette, and matching TV launcher banner and icons. Preserves TV-only 4K playback and fast See All posters.'
+      ? 'MovieFlix TV 2.14.10 — Fixed critical playback bug where MovieBox played a legacy discontinued notice video instead of movies on mobile, TV, and web. Added the new required x-fetch-thief anti-scraper header (with raw Latin-1 0xA0 byte) and decoy-stream rejection in both server/moviebox.js and Android LocalStreamServer.java.'
+      : 'MovieFlix 2.14.10 — Fixed critical playback bug where MovieBox played a legacy discontinued notice video instead of movies on mobile, TV, and web. Added the new required x-fetch-thief anti-scraper header (with raw Latin-1 0xA0 byte) and decoy-stream rejection in both server/moviebox.js and Android LocalStreamServer.java.'
   });
 });
 

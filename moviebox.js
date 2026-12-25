@@ -372,13 +372,25 @@ function clientToken() {
 }
 
 // detail and subject/play sit behind the site's VIP header gate. Its browser
-// bundle adds `x-fetc-url` with a Latin-1 NBSP; omitting it turns every look
-// into HTTP 403 "invalid request" (dead playback + dead poster healing).
+// bundle adds `x-fetc-url` and `x-fetch-thief`, each ending in a Latin-1
+// NBSP (0xA0); omitting x-fetc-url returns HTTP 403, and omitting
+// x-fetch-thief (added upstream Dec 2026, ERR-47) replaces every movie stream
+// with a "This version will be discontinued soon" decoy MP4.
 const FETC_URL_HEADER = 'h5sec\u00a0';
+const FETCH_THIEF_HEADER = 'everyday\u00a0';
+function isDecoyNoticeStream(s) {
+  const u = String(s && s.url || '');
+  if (!u) return true;
+  if (u.includes('80da52722ee7de7a4303290af6783424.mp4')) return true;
+  if (/macdn\.aoneroom\.com\/other\//i.test(u) && !String(s.resolutions || '').trim()) return true;
+  return false;
+}
 function needsFetcHeader(url) {
   try {
     const pathname = new URL(url, 'https://h5-api.aoneroom.com').pathname;
-    return pathname === '/wefeed-h5api-bff/detail' || pathname === '/wefeed-h5api-bff/subject/play';
+    return pathname === '/wefeed-h5api-bff/detail' ||
+      pathname === '/wefeed-h5api-bff/subject/play' ||
+      pathname === '/wefeed-h5api-bff/subject/play/v2';
   } catch (e) {
     return false;
   }
@@ -453,7 +465,7 @@ async function bffFetch(url, options = {}, host = new URL(url).origin) {
       // a Bearer token; browse endpoints accept either. Send both shapes so
       // one session works across filter, search, detail and play.
       ...(session.token ? { 'Authorization': `Bearer ${session.token}`, 'X-User': session.xUser || session.token } : {}),
-      ...(needsFetcHeader(targetUrl) ? { 'x-fetc-url': FETC_URL_HEADER } : {}),
+      ...(needsFetcHeader(targetUrl) ? { 'x-fetc-url': FETC_URL_HEADER, 'x-fetch-thief': FETCH_THIEF_HEADER } : {}),
       ...(options.headers || {})
     });
     return fetch(targetUrl, {
@@ -1909,8 +1921,15 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
         : `${host}/spa/videoPlayPage/movies/${detailPath}?id=${cleanSubId}`;
       try {
         const body = await bffFetch(playUrl, { headers: { Referer: referer }, signal: controllers[idx].signal }, host);
-        if (body?.data?.streams?.length) {
+        const realStreams = Array.isArray(body?.data?.streams)
+          ? body.data.streams.filter((s) => !isDecoyNoticeStream(s))
+          : [];
+        if (realStreams.length) {
+          body.data.streams = realStreams;
           return { host, body, idx };
+        }
+        if (Array.isArray(body?.data?.streams) && body.data.streams.length) {
+          throw new Error('Upstream returned legacy notice video instead of movie stream');
         }
         throw Object.assign(new Error(body?.data?.vipLocked ? 'Stream is VIP locked' : 'No stream resource for this title'), {
           _emptyBody: body,
