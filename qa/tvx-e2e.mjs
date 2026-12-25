@@ -167,22 +167,26 @@ async function goRailTab(page, labelRe) {
     (await page.evaluate(() => Boolean(document.querySelector('.tvx-det')))) && /tvx-btn--primary/.test(serDet.cls), serDet);
   await dpad(page, BACK, 350);
 
-  // GENRES tab -> drill into Action
-  await goRailTab(page, '^genres$');
-  await waitFor(page, '.tvx-dir-tile', 8000);
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: path.join(OUT, '06-tvx-genres.png') });
-  await dpad(page, OK, 500);
-  check('12. Genres tab: OK opens Action grid with card 0 focused',
-    (await page.evaluate(() => Boolean(document.querySelector('.tvx-grid .tvx-card')))) && /tvx-card/.test((await snap(page)).cls));
-  await dpad(page, BACK, 300);
+  // Verify Genres tab is removed from rail & ALL genre shelves live on Home!
+  const hasGenresTab = await page.evaluate(() => [...document.querySelectorAll('.tvx-rail-btn')].some((b) => /^genres$/i.test((b.getAttribute('aria-label') || '').trim())));
+  await goRailTab(page, '^home$');
+  await waitFor(page, '.tvx-home .tvx-shelf', 8000);
+  const homeGenreCount = await page.evaluate(() => [...document.querySelectorAll('.tvx-home .tvx-shelf-title')].filter((h) => /Movies$/i.test(h.textContent.trim())).length);
+  check('12. Genres tab removed from rail & genre shelves live directly on Home', !hasGenresTab && homeGenreCount >= 9, { hasGenresTab, homeGenreCount });
 
-  // LANGUAGES tab
+  // LANGUAGES tab -> real movie/series poster shelves (NO flat tiles!)
   await goRailTab(page, '^languages$');
-  await waitFor(page, '.tvx-dir-tile', 8000);
-  await page.waitForTimeout(300);
+  await waitFor(page, '.tvx-lang-page .tvx-card', 8000);
+  await page.waitForTimeout(450);
+  const langStats = await page.evaluate(() => ({
+    flatTiles: document.querySelectorAll('.tvx-dir-tile').length,
+    shelves: document.querySelectorAll('.tvx-lang-page .tvx-shelf').length,
+    cards: document.querySelectorAll('.tvx-lang-page .tvx-card').length,
+    firstFocused: Boolean(document.activeElement?.closest('.tvx-lang-page .tvx-card'))
+  }));
   await page.screenshot({ path: path.join(OUT, '07-tvx-languages.png') });
-  check('13. Languages tab: 4-col tiles focused cleanly', /tvx-dir-tile/.test((await snap(page)).cls));
+  check('13. Languages tab: real poster shelves per language (zero flat tiles)',
+    langStats.flatTiles === 0 && langStats.shelves >= 5 && langStats.cards >= 20 && langStats.firstFocused, langStats);
 
   // SEARCH tab -> type "bad" via raw DPAD -> jump right into result -> open MovieDetails -> PLAY!
   await goRailTab(page, '^search$');
