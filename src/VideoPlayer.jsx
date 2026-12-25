@@ -2425,7 +2425,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
               const next = tvNextControl(pr, ae, tvDir[0], tvDir[1]);
               if (next) {
                 next.focus({ preventScroll: true });
-                next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+                if (pr.scrollTop !== 0) pr.scrollTop = 0;
               }
               return;
             }

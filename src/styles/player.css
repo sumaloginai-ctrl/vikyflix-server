@@ -53,7 +53,7 @@
 
 .pro-player-root .player-ambient-backlight {
   position: absolute;
-  inset: -15%;
+  inset: 0;
   /* Soft ember wash behind the stage. This was filter: blur(64px) over a
      single-stop gradient: a blur filter forces the element into its own
      render surface, re-composited every presented frame during playback.
