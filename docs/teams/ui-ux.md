@@ -197,6 +197,12 @@ All six audit configs: 0 spills, 0 truncated headings, 0 small targets, 0 broken
 - fps probe: **PASS** — rAF median 59.9fps, p95 16.7ms, missed 0%, video dropped 0%.
 - perf mobile dark: FCP 172ms · hero/first shelf 581ms · full catalog 8940ms · LCP 9016ms · CLS 0.003 · TBT 2722ms — back within baseline (yesterday's LCP 12-15s did not reproduce; hero-carousel note stands).
 - No findings, no ship.
+### UI WATCH run 2026-12-25 09:45 IST (build 2.13.8 / 126, overnight TV/playback overhaul) - clean
+
+- all six clean: desktop dark 0/803 · desktop light 0/793 · mobile dark 0/386 · mobile light 0/386 · tv dark 0/1117 · tv light 0/1113 below AA; 0 spills / 0 truncated / 0 tiny / 0 broken / 0 console / 0 failed (TV audits re-confirmed after CH-40..42's TV focus/keyCode changes).
+- fps probe: **PASS** — rAF median 59.9fps, missed 0%, video dropped 0%.
+- perf mobile dark (two runs): run 1 FCP 184ms · first shelf 1530ms · full catalog 17645ms · CLS 0.718 (slow-boot run) · LCP 9680ms; run 2 FCP 216ms · first shelf 432ms · full catalog 8512ms · **CLS 0.003** · LCP 15360ms. The CLS spike appears only when the catalog boot arrives late (same 12-18 artifact); the LCP variance is the known hero-carousel w=1400 poster open question (2026-12-23 note). No repeatable UI regression.
+- No findings, no ship.
 ## 4. Open UI debt (evidence-based)
 
 Ranked by user impact inside each item's priority. Every item names its file
