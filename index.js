@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 135,
-    versionName: '2.14.8',
+    versionCode: 136,
+    versionName: '2.14.9',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.8 — Enabled opt-in 4K (2160p) streaming exclusively in the MovieFlix TV app (direct CDN via LocalStreamServer, zero PC/web tunnel impact). Auto stays fast at 720p/1080p; selecting 4K automatically falls back to 1080p with a notice if a title lacks 4K or hits a codec error. Increased TV stream buffer to 256 KB.'
-      : 'MovieFlix 2.14.8 — Enabled opt-in 4K (2160p) streaming exclusively in the MovieFlix TV app (direct CDN via LocalStreamServer, zero PC/web tunnel impact). Auto stays fast at 720p/1080p; selecting 4K automatically falls back to 1080p with a notice if a title lacks 4K or hits a codec error. Increased TV stream buffer to 256 KB.'
+      ? 'MovieFlix TV 2.14.9 — Complete studio-grade MovieFlix TV rebrand using Nano Banana 3D artwork: Brushed Titanium and Satin Champagne-Gold M logo, theatrical 30fps MP4 opening ident (tv-intro.mp4) with spotlight, golden bevel sweep, anamorphic flare and Hollywood cinema sound, Smoked-Obsidian and Champagne-Gold TV UI palette, and matching TV launcher banner and icons. Preserves TV-only 4K playback and fast See All posters.'
+      : 'MovieFlix 2.14.9 — Complete studio-grade MovieFlix TV rebrand using Nano Banana 3D artwork: Brushed Titanium and Satin Champagne-Gold M logo, theatrical 30fps MP4 opening ident (tv-intro.mp4) with spotlight, golden bevel sweep, anamorphic flare and Hollywood cinema sound, Smoked-Obsidian and Champagne-Gold TV UI palette, and matching TV launcher banner and icons. Preserves TV-only 4K playback and fast See All posters.'
   });
 });
 
