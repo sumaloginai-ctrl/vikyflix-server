@@ -12,7 +12,7 @@ require('dotenv').config();
 
 const { pruneCache } = require('./transcoder');
 const { searchOnlineSubtitles, downloadAndConvertSubtitle, srtToVtt, isPrivateHost, writeSubtitleFile } = require('./subtitles');
-const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta, bffFetch } = require('./moviebox');
+const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, harvestLatestAndRatedSlices, harvestYearSlices, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta, bffFetch } = require('./moviebox');
 const telemetry = require('./telemetry');
 const activity = require('./activity');
 const push = require('./push');
@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 130,
-    versionName: '2.14.3',
+    versionCode: 131,
+    versionName: '2.14.4',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.3 — Fixed player screen shifting upward by 106px when focusing or clicking bottom bar controls (TV, mobile, and desktop).'
-      : 'MovieFlix 2.14.3 — Fixed player screen shifting upward by 106px when focusing or clicking bottom bar controls (TV, mobile, and desktop).'
+      ? 'MovieFlix TV 2.14.4 — Fixed missing movies: corrected source Latest feed sync (was ignoring sortBy), added Latest/Rating slice harvests and 9 missing non-restricted countries, doubled TV browse library to 6000 titles, and connected TV Search to the full 80k+ policy-filtered server catalog + live source.'
+      : 'MovieFlix 2.14.4 — Fixed missing movies: corrected source Latest feed sync (was ignoring sortBy), added Latest/Rating slice harvests and 9 missing non-restricted countries, doubled TV browse library to 6000 titles, and connected TV Search to the full 80k+ policy-filtered server catalog + live source.'
   });
 });
 
@@ -503,10 +503,18 @@ setInterval(() => {
     .catch(err => console.warn('[MovieBox] Latest feed sync error:', err.message));
 }, 20 * 60 * 1000);
 
-// Walk far down the popularity pages every 6 hours so the catalog keeps
-// absorbing titles that never touch the front pages.
+// Walk far down the popularity + Latest/Rating slices every 6 hours so the
+// catalog absorbs titles past the source's 5,000-item per-query ceiling.
+setTimeout(() => {
+  harvestLatestAndRatedSlices({ maxPages: 12 })
+    .then(() => harvestYearSlices({ maxPages: 12 }))
+    .then(() => push.afterCatalogRefresh())
+    .catch(err => console.warn('[MovieBox] Latest/Rating/Year slice harvest error:', err.message));
+}, 45 * 1000);
 setInterval(() => {
   refreshLatestReleases(40)
+    .then(() => harvestLatestAndRatedSlices({ maxPages: 12 }))
+    .then(() => harvestYearSlices({ maxPages: 12 }))
     .then(() => push.afterCatalogRefresh())
     .catch(err => console.warn('[MovieBox] Deep page harvest error:', err.message));
 }, 6 * 60 * 60 * 1000);

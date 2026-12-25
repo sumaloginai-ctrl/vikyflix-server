@@ -761,7 +761,7 @@ async function refreshLatestFeed(pageCount = 5) {
         try {
           const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/filter`, {
             method: 'post',
-            body: JSON.stringify({ page, perPage: PAGE_SIZE, channelId: section.channelId, sortBy: 'releaseDate', sortType: 0 })
+            body: JSON.stringify({ page, perPage: PAGE_SIZE, channelId: section.channelId, sort: 'Latest' })
           });
           items = (body && body.data && body.data.items) || [];
         } catch (e) {
@@ -1009,15 +1009,33 @@ const FILTER_COUNTRIES = [
   'United States', 'United Kingdom', 'Korea', 'Japan', 'China', 'Egypt',
   'France', 'Germany', 'India', 'Iraq', 'Italy', 'Lebanon', 'Mexico',
   'Morocco', 'Russia', 'Saudi Arabia', 'Spain', 'Syria', 'Thailand',
-  'Malaysia', 'Turkey', 'Other'
+  'Malaysia', 'Turkey', 'Canada', 'Australia', 'Ireland', 'Brazil',
+  'Poland', 'Sweden', 'New Zealand', 'Netherlands', 'Singapore', 'Other'
+];
+
+// Top non-restricted countries where the default ForYou 100-page cap (5,000 items)
+// cuts off valid Latest/Rating movies and series.
+const PRIORITY_SORT_COUNTRIES = [
+  null, 'India', 'United States', 'United Kingdom', 'Korea', 'Japan',
+  'Canada', 'Australia', 'France', 'Germany', 'Spain', 'Italy',
+  'Thailand', 'China', 'Turkey'
 ];
 
 let deepHarvestRunning = false;
 let deepHarvestLast = null;
 
+function isAllowedCatalogItem(m) {
+  if (!m) return false;
+  const genres = Array.isArray(m.genres) ? m.genres : [];
+  if (genres.includes('Animation')) return false;
+  if (isAudiobook(m) || isAnime(m) || isAdult(m) || isBengali(m) || isUrdu(m) || isNigerian(m) || isFilipino(m)) return false;
+  return true;
+}
+
 async function deepHarvestCountries({
   countries = FILTER_COUNTRIES,
   channelIds = [1, 2],
+  sorts = [null],
   maxPages = 100,
   perPage = 50,
   countryDelayMs = 120
@@ -1034,86 +1052,92 @@ async function deepHarvestCountries({
   let collectedCount = 0;
   let total = inMemoryCache?.movies?.length || 0;
 
-  console.log(`[MovieBox] Deep country harvest started (${countries.length} countries × ${channelIds.length} channels, up to ${maxPages} pages each)...`);
+  console.log(`[MovieBox] Deep country harvest started (${countries.length} countries × ${channelIds.length} channels × ${sorts.length} sort(s), up to ${maxPages} pages each)...`);
   try {
     // A front-page sync may already be running when this timer fires. Wait
     // for it rather than skipping, which would postpone the backfill a week.
     for (let waited = 0; isRefreshing && waited < 5 * 60 * 1000; waited += 5000) {
       await new Promise(r => setTimeout(r, 5000));
     }
-    for (const channelId of channelIds) {
-      const subjectType = channelId === 2 ? 2 : 1;
-      for (let ci = 0; ci < countries.length; ci++) {
-        const country = countries[ci];
-        const countryIds = new Set();
-        const countryItems = new Map();
-        let deadPages = 0;
-        let countryPages = 0;
+    for (const sort of sorts) {
+      for (const channelId of channelIds) {
+        const subjectType = channelId === 2 ? 2 : 1;
+        for (let ci = 0; ci < countries.length; ci++) {
+          const country = countries[ci];
+          const countryLabel = `${country || 'Global'}${sort ? ':' + sort : ''}`;
+          const countryIds = new Set();
+          const countryItems = new Map();
+          let deadPages = 0;
+          let countryPages = 0;
 
-        for (let page = 1; page <= maxPages; page++) {
-          let items = null;
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try {
-              const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/filter`, {
-                method: 'post',
-                body: JSON.stringify({ page, perPage, channelId, country })
-              });
-              items = (body && body.data && body.data.items) || [];
-              break;
-            } catch (e) {
-              if (attempt === 1) {
-                pageFailures++;
-                console.warn(`[MovieBox] Deep harvest ${country} ch${channelId} p${page}: ${e.message}`);
-              } else {
-                await new Promise(r => setTimeout(r, 500));
+          for (let page = 1; page <= maxPages; page++) {
+            let items = null;
+            const payload = { page, perPage, channelId };
+            if (country) payload.country = country;
+            if (sort) payload.sort = sort;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/filter`, {
+                  method: 'post',
+                  body: JSON.stringify(payload)
+                });
+                items = (body && body.data && body.data.items) || [];
+                break;
+              } catch (e) {
+                if (attempt === 1) {
+                  pageFailures++;
+                  console.warn(`[MovieBox] Deep harvest ${countryLabel} ch${channelId} p${page}: ${e.message}`);
+                } else {
+                  await new Promise(r => setTimeout(r, 500));
+                }
               }
             }
-          }
-          requests++;
-          if (!items || !items.length) break;
-          countryPages++;
+            requests++;
+            if (!items || !items.length) break;
+            countryPages++;
 
-          let addedIds = 0;
-          for (const it of items) {
-            const id = String(it.subjectId || '');
-            if (!id || countryIds.has(id)) continue;
-            countryIds.add(id);
-            addedIds++;
-            if (countryItems.has(id)) continue;
-            const m = mapItem(it);
-            if (!m || m.subjectType !== subjectType) continue;
-            const hasArt = typeof m.posterUrl === 'string' && m.posterUrl.startsWith('http');
-            if (!hasArt || (!m.year && !m.releaseDate)) continue;
-            if (m.genres.includes('Animation')) continue;
-            if (isAudiobook(m) || isAnime(m) || isAdult(m) || isBengali(m) || isUrdu(m) || isNigerian(m) || isFilipino(m)) continue;
-            countryItems.set(id, m);
+            let addedIds = 0;
+            for (const it of items) {
+              const id = String(it.subjectId || '');
+              if (!id || countryIds.has(id)) continue;
+              countryIds.add(id);
+              addedIds++;
+              if (countryItems.has(id)) continue;
+              const m = mapItem(it);
+              if (!m || m.subjectType !== subjectType) continue;
+              const hasArt = typeof m.posterUrl === 'string' && m.posterUrl.startsWith('http');
+              if (!hasArt || (!m.year && !m.releaseDate)) continue;
+              if (!isAllowedCatalogItem(m)) continue;
+              countryItems.set(id, m);
+            }
+
+            if (addedIds === 0) deadPages++; else deadPages = 0;
+            if (deadPages >= 10) break;
+            if (page % 20 === 0) {
+              console.log(`[MovieBox] Deep harvest ch${channelId} ${countryLabel} p${page}: ${countryItems.size} new title(s) collected, ${known.size} already catalogued.`);
+            }
+            await new Promise(r => setTimeout(r, 90));
           }
 
-          if (addedIds === 0) deadPages++; else deadPages = 0;
-          if (deadPages >= 10) break;
-          if (page % 20 === 0) {
-            console.log(`[MovieBox] Deep harvest ch${channelId} ${country} p${page}: ${countryItems.size} new title(s) collected, ${known.size} already catalogued.`);
+          const newForCountry = [...countryIds].filter(id => !known.has(id)).length;
+          console.log(`[MovieBox] Deep harvest ch${channelId} ${countryLabel}: ${countryPages} page(s), ${countryIds.size} unique, ${newForCountry} not yet catalogued.`);
+          if (countryItems.size) {
+            collectedCount += countryItems.size;
+            // Merge each country immediately: a multi-hour pass must not lose
+            // its work if the process restarts before the last partition.
+            const result = await mergeCatalogItems(Array.from(countryItems.values()), {
+              origin,
+              reason: 'deep-country-harvest',
+              label: `Deep harvest ch${channelId} ${countryLabel}`,
+              enrich: false
+            });
+            addedCount += result.addedCount;
+            updatedCount += result.updatedCount;
+            total = result.total;
+            for (const id of countryIds) known.add(id);
           }
-          await new Promise(r => setTimeout(r, 90));
+          await new Promise(r => setTimeout(r, countryDelayMs));
         }
-
-        const newForCountry = [...countryIds].filter(id => !known.has(id)).length;
-        console.log(`[MovieBox] Deep harvest ch${channelId} ${country}: ${countryPages} page(s), ${countryIds.size} unique, ${newForCountry} not yet catalogued.`);
-        if (countryItems.size) {
-          collectedCount += countryItems.size;
-          // Merge each country immediately: a multi-hour pass must not lose
-          // its work if the process restarts before the last partition.
-          const result = await mergeCatalogItems(Array.from(countryItems.values()), {
-            origin,
-            reason: 'deep-country-harvest',
-            label: `Deep harvest ch${channelId} ${country}`,
-            enrich: false
-          });
-          addedCount += result.addedCount;
-          updatedCount += result.updatedCount;
-          total = result.total;
-        }
-        await new Promise(r => setTimeout(r, countryDelayMs));
       }
     }
 
@@ -1122,6 +1146,7 @@ async function deepHarvestCountries({
       at: new Date().toISOString(),
       countries: countries.length,
       channelIds,
+      sorts,
       requests,
       pageFailures,
       collected: collectedCount,
@@ -1134,6 +1159,92 @@ async function deepHarvestCountries({
     return deepHarvestLast;
   } catch (e) {
     console.error('[MovieBox] Deep country harvest failed:', e.message);
+    return { error: e.message };
+  } finally {
+    deepHarvestRunning = false;
+  }
+}
+
+async function harvestLatestAndRatedSlices({ maxPages = 12 } = {}) {
+  const first = await deepHarvestCountries({
+    countries: PRIORITY_SORT_COUNTRIES,
+    channelIds: [1, 2],
+    sorts: ['Latest', 'Rating'],
+    maxPages,
+    perPage: 50,
+    countryDelayMs: 100
+  });
+  return first;
+}
+
+// Year-partitioned sweep for the largest non-restricted regions whose per-year
+// libraries exceed the source's 100-page (5,000-item) cap (e.g. India 18,959+,
+// US 30,000+). Recovers older blockbusters like Interstellar (2014),
+// Oppenheimer (2023), KGF (2022), Srimanthudu (2015) while keeping all 7
+// content-policy filters strictly unchanged.
+async function harvestYearSlices({
+  countries = ['India', 'United States', 'United Kingdom', 'Korea'],
+  years = ['2027', '2026', '2025', '2024', '2023', '2022', '2021', '2020', '2019', '2018', '2017', '2016', '2015', '2014'],
+  channelIds = [1, 2],
+  maxPages = 15,
+  perPage = 50
+} = {}) {
+  if (deepHarvestRunning) return { skipped: 'already-running' };
+  deepHarvestRunning = true;
+  const startedAt = Date.now();
+  const origin = await siteOrigin().catch(() => CATALOG_HOST);
+  let addedCount = 0;
+  let updatedCount = 0;
+  let total = inMemoryCache?.movies?.length || 0;
+  try {
+    console.log(`[MovieBox] Year-slice harvest started (${countries.length} countries × ${years.length} years × ${channelIds.length} channels, up to ${maxPages} pages)...`);
+    for (const channelId of channelIds) {
+      const subjectType = channelId === 2 ? 2 : 1;
+      for (const country of countries) {
+        const collected = new Map();
+        for (const year of years) {
+          for (let page = 1; page <= maxPages; page++) {
+            let items = null;
+            try {
+              const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/filter`, {
+                method: 'post',
+                body: JSON.stringify({ page, perPage, channelId, country, year })
+              });
+              items = (body && body.data && body.data.items) || [];
+            } catch (e) {
+              break;
+            }
+            if (!items || !items.length) break;
+            for (const it of items) {
+              const id = String(it.subjectId || '');
+              if (!id || collected.has(id)) continue;
+              const m = mapItem(it);
+              if (!m || m.subjectType !== subjectType) continue;
+              const hasArt = typeof m.posterUrl === 'string' && m.posterUrl.startsWith('http');
+              if (!hasArt || (!m.year && !m.releaseDate)) continue;
+              if (!isAllowedCatalogItem(m)) continue;
+              collected.set(id, m);
+            }
+            await new Promise(r => setTimeout(r, 70));
+          }
+        }
+        if (collected.size) {
+          const result = await mergeCatalogItems(Array.from(collected.values()), {
+            origin,
+            reason: 'year-slice-harvest',
+            label: `Year slice ch${channelId} ${country}`,
+            enrich: false
+          });
+          addedCount += result.addedCount;
+          updatedCount += result.updatedCount;
+          total = result.total;
+        }
+      }
+    }
+    console.log(`[MovieBox] Year-slice harvest finished: ${addedCount} added, ${updatedCount} refreshed, ${total} total in ${Math.round((Date.now() - startedAt) / 1000)}s.`);
+    return { addedCount, updatedCount, total, ms: Date.now() - startedAt };
+  } catch (e) {
+    console.warn('[MovieBox] Year-slice harvest failed:', e.message);
     return { error: e.message };
   } finally {
     deepHarvestRunning = false;
@@ -1900,27 +2011,71 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
 
 async function searchMovieBox(keyword) {
   if (!keyword || !keyword.trim()) return [];
+  const q = keyword.toLowerCase().trim();
+  const seen = new Set();
+  const merged = [];
+
+  // 1. Live MovieBox source search — query mzfi.me (PLAY_HOST) FIRST because
+  // moviebox.ac returns empty/stripped search results for major titles like
+  // Interstellar, Oppenheimer, KGF, and Srimanthudu. Bound wait to 4s so
+  // search never stalls behind background harvests. Strictly filtered through
+  // ALL 7 content-policy predicates + Animation block (Golden Rule 1).
+  const fetchLiveSearch = async () => {
+    const hosts = [PLAY_HOST, CATALOG_HOST];
+    for (const host of hosts) {
+      try {
+        const body = await bffFetch(`${host}/wefeed-h5api-bff/subject/search`, {
+          method: 'post',
+          body: JSON.stringify({ keyword: keyword.trim(), page: 1, perPage: 40 })
+        });
+        const items = (body && body.data && (body.data.items || body.data.result)) || [];
+        if (items.length) return items;
+      } catch (e) {
+        console.warn(`[MovieBox] API search error (${host}):`, e.message);
+      }
+    }
+    return [];
+  };
+
   try {
-    const origin = await siteOrigin().catch(() => CATALOG_HOST);
-    const body = await bffFetch(`${origin}/wefeed-h5api-bff/subject/search`, {
-      method: 'post',
-      body: JSON.stringify({ keyword: keyword.trim(), page: 1, perPage: 40 })
-    });
-    const items = (body && body.data && (body.data.items || body.data.result)) || [];
+    const items = await Promise.race([
+      fetchLiveSearch(),
+      new Promise((resolve) => setTimeout(() => resolve([]), 4000))
+    ]);
     const results = items
       .map(mapItem)
-      .filter(m => m && [1, 2].includes(m.subjectType) && !isAudiobook(m) && !isAnime(m) && !isAdult(m));
-    if (results.length) return mergeDubVersions(results);
+      .filter(m => m && [1, 2].includes(m.subjectType) && isAllowedCatalogItem(m));
+    for (const r of mergeDubVersions(results)) {
+      const id = String(r.subjectId || r.id || '');
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        merged.push(r);
+      }
+    }
   } catch (e) {
     console.warn('[MovieBox] API search error:', e.message);
   }
+
+  // 2. Also include matching rows from our clean 80k+ local catalog cache so
+  // TV/clients find every allowed library title even when upstream misses it.
   const catalog = await fetchMovieBoxCatalog();
-  const q = keyword.toLowerCase().trim();
-  return catalog.movies.filter(m =>
-    m.title.toLowerCase().includes(q) ||
-    m.genres.some(g => g.toLowerCase().includes(q)) ||
-    (m.year && m.year.includes(q))
-  );
+  let localAdded = 0;
+  for (const m of (catalog.movies || [])) {
+    if (localAdded >= 60) break;
+    if (!m || !isAllowedCatalogItem(m)) continue;
+    const id = String(m.subjectId || m.id || '');
+    if (id && seen.has(id)) continue;
+    const hit =
+      String(m.title || '').toLowerCase().includes(q) ||
+      (Array.isArray(m.genres) && m.genres.some(g => String(g).toLowerCase().includes(q))) ||
+      (m.year && String(m.year).includes(q));
+    if (hit) {
+      if (id) seen.add(id);
+      merged.push(m);
+      localAdded++;
+    }
+  }
+  return merged;
 }
 
 const cardEnrichAt = new Map();
@@ -2121,6 +2276,8 @@ module.exports = {
   fetchMovieBoxCatalog,
   refreshLatestReleases,
   deepHarvestCountries,
+  harvestLatestAndRatedSlices,
+  harvestYearSlices,
   refreshLatestFeed,
   sortCatalogByRecency,
   findMovieBoxItem,
