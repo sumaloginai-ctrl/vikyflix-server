@@ -308,7 +308,8 @@ export default function TvGridView({
                     src={getMediaPoster(item)}
                     alt={formatCleanTitle(item.title)}
                     ratio="2 / 3"
-                    eager={idx < 10}
+                    width={342}
+                    eager={idx < Math.max(30, safeGridIdx + 20)}
                     className="tvx-card-poster"
                   />
                   {rating && (

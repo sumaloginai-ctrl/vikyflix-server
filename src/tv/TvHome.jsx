@@ -279,6 +279,7 @@ export default function TvHome({
                         src={shelf.isContinue ? (getMediaBackdrop(item) || getMediaPoster(item)) : getMediaPoster(item)}
                         alt={formatCleanTitle(item.title)}
                         ratio={shelf.isContinue ? '16 / 9' : '2 / 3'}
+                        width={342}
                         eager={shouldEager}
                         className="tvx-card-poster"
                       />

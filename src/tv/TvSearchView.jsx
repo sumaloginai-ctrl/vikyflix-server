@@ -321,7 +321,7 @@ export default function TvSearchView({
                   onClick={() => onOpenDetails(item)}
                 >
                   <div className="tvx-card-media">
-                    <Poster item={item} src={getMediaPoster(item)} alt={formatCleanTitle(item.title)} ratio="2 / 3" className="tvx-card-poster" />
+                    <Poster item={item} src={getMediaPoster(item)} alt={formatCleanTitle(item.title)} ratio="2 / 3" width={342} eager={idx < 12} className="tvx-card-poster" />
                     {rating && (
                       <span className="tvx-card-rating">
                         <Star size={10} fill="currentColor" aria-hidden="true" />

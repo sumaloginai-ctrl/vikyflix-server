@@ -23,6 +23,7 @@ function Poster({
   imgClassName = '',
   ratio = '2 / 3',
   eager = false,
+  width = 0,
   onClick
 }) {
   const resolved = useMemo(() => {
@@ -30,18 +31,19 @@ function Poster({
     if (!raw) return '';
     let trimmed = String(raw).trim();
     if (trimmed.startsWith('//')) trimmed = `https:${trimmed}`;
-    // Cards never need multi-MB originals: ask the poster proxy for a
-    // right-sized thumbnail. 342px covers a rail/search card on a 2-3x phone
-    // at ~38 KB (the old 700px variant was ~106 KB, the original ~400 KB);
-    // only eager hero/detail art takes the large variants, and narrow screens
-    // use the widely pre-warmed 700px one instead of a 1400px download.
+    // Decouple loading priority (`eager`) from image resolution (`width`).
+    // Previously `eager` forced `w=1400` (~244–335 KB each) even on 170–300px
+    // cards, saturating the Cloudflare tunnel and ffmpeg queue (ERR-46).
+    // Card callers pass `width={342}` (~21–43 KB, matching the pre-warmed
+    // cache key shared across Home, Languages, and See All); full-bleed
+    // hero/detail backdrops omit `width` and keep 700/1400.
     if (trimmed.includes('/api/moviebox/poster/') && !/[?&]w=/.test(trimmed)) {
       const narrow = typeof window !== 'undefined' && window.innerWidth <= 768;
-      const width = eager ? (narrow ? 700 : 1400) : 342;
-      trimmed += `${trimmed.includes('?') ? '&' : '?'}w=${width}`;
+      const resolvedW = width > 0 ? width : (eager ? (narrow ? 700 : 1400) : 342);
+      trimmed += `${trimmed.includes('?') ? '&' : '?'}w=${resolvedW}`;
     }
     return trimmed;
-  }, [src, item, eager]);
+  }, [src, item, eager, width]);
 
   const title = alt || item?.title || '';
   const imgRef = useRef(null);
@@ -97,12 +99,13 @@ function Poster({
   }, [resolved, finalSrc]);
 
   const handleError = useCallback(() => {
-    if (attempt < 1 && resolved) {
+    if (attempt < 2 && resolved) {
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      const delay = attempt === 0 ? 900 : 2200;
       retryTimerRef.current = setTimeout(() => {
         retryTimerRef.current = null;
-        setAttempt(a => (a < 1 ? a + 1 : a));
-      }, 900);
+        setAttempt(a => (a < 2 ? a + 1 : a));
+      }, delay);
       return;
     }
     console.warn(`[Poster] failed to load artwork: ${finalSrc}`);
@@ -117,7 +120,7 @@ function Poster({
         if (resolved) loadedPosterUrls.add(resolved);
         if (finalSrc) loadedPosterUrls.add(finalSrc);
         setStatus('ready');
-      } else if (attempt >= 1) {
+      } else if (attempt >= 2) {
         setStatus('error');
       }
     }
@@ -183,6 +186,7 @@ function arePosterPropsEqual(prevProps, nextProps) {
   if (prevProps.imgClassName !== nextProps.imgClassName) return false;
   if (prevProps.ratio !== nextProps.ratio) return false;
   if (prevProps.eager !== nextProps.eager) return false;
+  if (prevProps.width !== nextProps.width) return false;
   if (prevProps.onClick !== nextProps.onClick) return false;
 
   const prevId = prevProps.item?.id || prevProps.item?.title;

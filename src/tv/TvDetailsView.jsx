@@ -284,7 +284,7 @@ export default function TvDetailsView({
 
         <div className="tvx-det-body">
           <div className="tvx-det-poster">
-            <Poster item={item} src={poster} alt={title} ratio="2 / 3" eager />
+            <Poster item={item} src={poster} alt={title} ratio="2 / 3" width={700} eager />
           </div>
 
           <div className="tvx-det-info">
@@ -435,7 +435,7 @@ export default function TvDetailsView({
                 onClick={() => onSelectItem && onSelectItem(rec)}
               >
                 <div className="tvx-card-media">
-                  <Poster item={rec} src={getMediaPoster(rec)} alt={formatCleanTitle(rec.title)} ratio="2 / 3" className="tvx-card-poster" />
+                  <Poster item={rec} src={getMediaPoster(rec)} alt={formatCleanTitle(rec.title)} ratio="2 / 3" width={342} className="tvx-card-poster" />
                 </div>
                 <div className="tvx-card-info">
                   <p className="tvx-card-title">{formatCleanTitle(rec.title)}</p>

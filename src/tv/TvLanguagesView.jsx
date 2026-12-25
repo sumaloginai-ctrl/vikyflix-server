@@ -149,6 +149,7 @@ export default function TvLanguagesView({
                           src={getMediaPoster(item)}
                           alt={formatCleanTitle(item.title)}
                           ratio="2 / 3"
+                          width={342}
                           eager={shouldEager}
                           className="tvx-card-poster"
                         />
