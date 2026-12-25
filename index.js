@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 132,
-    versionName: '2.14.5',
+    versionCode: 133,
+    versionName: '2.14.6',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.5 — Removed redundant Genres tile tab on TV (all 10 genre shelves live directly on Home with See All) and replaced flat Languages tiles with real movie and series poster shelves per language (Tamil, Telugu, English, Hindi, Malayalam, Kannada, Korean).'
-      : 'MovieFlix 2.14.5 — Removed redundant Genres tile tab on TV (all 10 genre shelves live directly on Home with See All) and replaced flat Languages tiles with real movie and series poster shelves per language (Tamil, Telugu, English, Hindi, Malayalam, Kannada, Korean).'
+      ? 'MovieFlix TV 2.14.6 — Redesigned MovieFlix TV with new Aurora Prism M logo, The Aurora Gate 60fps welcome animation (3D starfield, volumetric ribbons, shockwaves, spark burst, harmonic chime), Celestial Sapphire + Cyan + Violet + Champagne Gold theme (replacing red and flat black), and new Android TV launcher banner and icon.'
+      : 'MovieFlix 2.14.6 — Redesigned MovieFlix TV with new Aurora Prism M logo, The Aurora Gate 60fps welcome animation (3D starfield, volumetric ribbons, shockwaves, spark burst, harmonic chime), Celestial Sapphire + Cyan + Violet + Champagne Gold theme (replacing red and flat black), and new Android TV launcher banner and icon.'
   });
 });
 
