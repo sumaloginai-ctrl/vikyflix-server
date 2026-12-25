@@ -101,6 +101,27 @@ const ONLINE_QUALITY_OPTIONS = [
   { id: '360', label: '360p', tag: '360p' }
 ];
 
+// Native Android TV APK ONLY (uk.vikyflix.tv): streams straight from the CDN
+// through LocalStreamServer on the TV's own internet (zero PC/tunnel load).
+const ONLINE_TV_QUALITY_OPTIONS = [
+  { id: 'auto', label: 'Auto', tag: 'AUTO' },
+  { id: '2160', label: '4K (2160p)', tag: '4K' },
+  { id: '1080', label: '1080p (FHD)', tag: '1080p' },
+  { id: '720', label: '720p (HD)', tag: '720p' },
+  { id: '480', label: '480p (SD)', tag: '480p' },
+  { id: '360', label: '360p', tag: '360p' }
+];
+
+function isNativeTv4kEnabled() {
+  try {
+    return typeof document !== 'undefined'
+      && document.documentElement.classList.contains('tv-app-shell')
+      && Boolean(window.AndroidStreamBridge && typeof window.AndroidStreamBridge.getPort === 'function' && window.AndroidStreamBridge.getPort() > 0);
+  } catch (e) {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Player quality-of-life features (2.11.5)
 //  1. subtitle language memory — remember the last language the user picked
@@ -1364,7 +1385,9 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     setSelectedQuality(q);
     setShowQualityMenu(false);
     restoreMenuTriggerFocus();
-    const pool = isOnlineMovieRef.current ? ONLINE_QUALITY_OPTIONS : QUALITY_OPTIONS;
+    const pool = isOnlineMovieRef.current
+      ? (isNativeTv4kEnabled() ? ONLINE_TV_QUALITY_OPTIONS : ONLINE_QUALITY_OPTIONS)
+      : QUALITY_OPTIONS;
     const found = pool.find(item => item.id === q);
     flashToast(found ? `Quality: ${found.label}` : q);
   }, [selectedQuality, flashToast, restoreMenuTriggerFocus]);
@@ -1488,7 +1511,10 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
               localQs.set('se', String(activeSeasonNumber));
               localQs.set('ep', String(activeEpisodeNumber));
             }
-            if (['360', '480', '720', '1080'].includes(selectedQuality)) {
+            const allowedLocalRes = isNativeTv4kEnabled()
+              ? ['360', '480', '720', '1080', '2160']
+              : ['360', '480', '720', '1080'];
+            if (allowedLocalRes.includes(selectedQuality)) {
               localQs.set('res', selectedQuality);
             }
             return `http://127.0.0.1:${localPort}/play?${localQs.toString()}`;
@@ -3197,7 +3223,9 @@ const ISO_LANG_MAP = {
   }, [activeSubtitleSrc]);
 
   // The one and only quality/size indicator lives in the top bar.
-  const qualityPool = isOnlineTitle ? ONLINE_QUALITY_OPTIONS : QUALITY_OPTIONS;
+  const qualityPool = isOnlineTitle
+    ? (isNativeTv4kEnabled() ? ONLINE_TV_QUALITY_OPTIONS : ONLINE_QUALITY_OPTIONS)
+    : QUALITY_OPTIONS;
   const qualityTag = qualityPool.find(q => q.id === selectedQuality)?.tag || String(selectedQuality).toUpperCase();
 
   // Portrait cinematic ambient backdrop: the title's own poster, requested at
@@ -3490,6 +3518,10 @@ const ISO_LANG_MAP = {
           const v = videoRef.current;
           if (v && v.videoWidth > 0 && v.videoHeight > 0) {
             setVideoAspect(v.videoWidth / v.videoHeight);
+            if (selectedQuality === '2160' && isNativeTv4kEnabled() && v.videoHeight < 1600) {
+              const actual = v.videoHeight >= 900 ? '1080p' : v.videoHeight >= 600 ? '720p' : `${v.videoHeight}p`;
+              flashToast(`4K unavailable — playing ${actual}`);
+            }
           }
         }}
         onTimeUpdate={() => {
@@ -3542,6 +3574,21 @@ const ISO_LANG_MAP = {
           setPipPlaybackActive(false);
           const code = videoRef.current?.error?.code;
           const currentMediaId = media && media.id;
+
+          // Automatic 4K safety net: if a 2160p stream fails to decode on this TV
+          // (unsupported codec/format), seamlessly resume the same timestamp at 1080p.
+          if (
+            isOnlineTitle &&
+            selectedQuality === '2160' &&
+            (Number(code) === 3 || Number(code) === 4)
+          ) {
+            const cur = videoRef.current?.currentTime || currentTime || 0;
+            if (cur > 0) audioResumeRef.current = cur;
+            setStreamError(null);
+            setSelectedQuality('1080');
+            flashToast('4K unsupported for this title — switched to 1080p');
+            return;
+          }
 
           // ERR-5: a resolve-backed online source rejected right after load
           // (MEDIA_ERR_SRC_NOT_SUPPORTED, no bytes ever arrived) is the
