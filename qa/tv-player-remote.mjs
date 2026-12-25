@@ -175,6 +175,23 @@ async function openMenuByLabel(page, labelRe) {
     upFromPlay.activeInTopQuick && upFromPlay.volume === 0.6,
     { activeLabel: upFromPlay.activeLabel, vol: upFromPlay.volume });
 
+  // Test bottom-bar focus never shifts the playing screen (ERR-44: ambient backlight inset:-15% made scrollHeight > clientHeight)
+  await page.evaluate(() => document.querySelector('.pro-player-root .time-display')?.focus());
+  await page.waitForTimeout(180);
+  const afterBottomFocus = await page.evaluate(() => {
+    const pr = document.querySelector('.pro-player-root');
+    const v = pr?.querySelector('video');
+    return {
+      prScrollTop: pr?.scrollTop,
+      prScrollH: pr?.scrollHeight,
+      prClientH: pr?.clientHeight,
+      vTop: Math.round(v?.getBoundingClientRect().top || 0)
+    };
+  });
+  check('7b. Focusing bottom bar never shifts player upward (scrollTop === 0)',
+    afterBottomFocus.prScrollTop === 0 && afterBottomFocus.prScrollH === afterBottomFocus.prClientH && afterBottomFocus.vTop === 0,
+    afterBottomFocus);
+
   // Open QUALITY menu -> verify auto-focus on .selected option, navigate DOWN, then press HARDWARE BACK (__vfPlayerBack)
   await openMenuByLabel(page, 'Streaming quality');
   const qOpen = await plySnap(page);
