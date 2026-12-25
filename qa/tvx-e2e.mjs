@@ -76,9 +76,28 @@ async function goRailTab(page, labelRe) {
   page.on('response', (r) => { if (r.status() >= 400) badUrls.push(r.status() + ' ' + r.url()); });
 
   await page.goto(BASE + '/?tv=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  check('1. Dedicated TvApp shell mounted (zero legacy navbar)', await waitFor(page, '.tvx-home .tvx-card', 30000) &&
-    await page.evaluate(() => document.documentElement.classList.contains('tv-app-shell') && !document.querySelector('.vf-nav')));
-  await page.waitForTimeout(1200);
+  // Verify the brand-new TV welcome ident (#mf-tv-intro) mounts cleanly (zero old Clap-M #mf-intro)
+  const introMounted = await waitFor(page, '#mf-tv-intro', 10000);
+  const oldIntroGone = await page.evaluate(() => !document.getElementById('mf-intro'));
+  await page.waitForTimeout(1080);
+  await page.screenshot({ path: path.join(OUT, '00a-tvx-intro-impact.png') });
+  await page.waitForTimeout(1050);
+  await page.screenshot({ path: path.join(OUT, '00b-tvx-intro-reveal.png') });
+  check('0. Aurora Gate TV welcome intro mounts (legacy Clap-M removed)', introMounted && oldIntroGone, { introMounted, oldIntroGone });
+  // Skip wait or wait naturally for intro to finish before testing navigation
+  await waitFor(page, '.tvx-home .tvx-card', 30000);
+  await page.evaluate(() => {
+    const el = document.getElementById('mf-tv-intro');
+    if (el) el.click();
+  });
+  await page.waitForTimeout(900);
+  check('1. Dedicated TvApp shell mounted (zero legacy navbar, zero red accent)',
+    await page.evaluate(() => {
+      if (!document.documentElement.classList.contains('tv-app-shell') || document.querySelector('.vf-nav')) return false;
+      const playBg = getComputedStyle(document.querySelector('.tvx-btn--primary')).backgroundImage || '';
+      return /linear-gradient/.test(playBg) && !/229,\s*9,\s*20/.test(playBg);
+    }));
+  await page.waitForTimeout(600);
 
   // Zero glass check
   const glassCount = await page.evaluate(() => {
@@ -211,7 +230,12 @@ async function goRailTab(page, labelRe) {
   check('15. MovieDetails: Play button auto-focused', /tvx-btn--primary/.test(movDet.cls), movDet);
   await dpad(page, OK, 1200);
   const plyOpen = await waitFor(page, '.pro-player-root', 10000);
-  await page.waitForTimeout(5500);
+  // Wait for stream playback to actually start (avoid transient buffering flake).
+  await page.waitForFunction(() => {
+    const v = document.querySelector('.pro-player-root video');
+    return v && (!v.paused || v.readyState >= 2);
+  }, { timeout: 14000 }).catch(() => {});
+  await page.waitForTimeout(500);
   await dpad(page, DOWN, 450);
   const plyBtn = await snap(page);
   const p1 = await page.evaluate(() => document.querySelector('.pro-player-root video')?.paused);
