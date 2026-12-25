@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { focusEl } from './tvKeys';
 
-const COLS = 4;
-
 /**
- * TvDirectoryView — 4-column 10-foot tile grid for Genres & Languages.
- * Deterministic +/-4 D-pad movement; Left from column 0 opens the Left Rail.
+ * TvDirectoryView — Balanced 10-foot tile grid for Genres (5x2) & Languages (4-col).
+ * Deterministic +/-cols D-pad movement; Left from column 0 opens the Left Rail.
  */
 export default function TvDirectoryView({
   eyebrow = 'COLLECTIONS',
   title = 'Browse',
+  cols = 4,
   tiles = [],
   isActive = true,
   initialFocus = null,
@@ -36,24 +36,24 @@ export default function TvDirectoryView({
         if (action === 'LEFT' && onRequestRail) { onRequestRail(); return true; }
         return false;
       }
-      const col = safeIdx % COLS;
+      const col = safeIdx % cols;
       if (action === 'LEFT') {
         if (col > 0) setIdx(safeIdx - 1);
         else if (onRequestRail) onRequestRail();
         return true;
       }
       if (action === 'RIGHT') {
-        if (safeIdx < tiles.length - 1 && col < COLS - 1) setIdx(safeIdx + 1);
+        if (safeIdx < tiles.length - 1 && col < cols - 1) setIdx(safeIdx + 1);
         return true;
       }
       if (action === 'DOWN') {
-        const next = safeIdx + COLS;
+        const next = safeIdx + cols;
         if (next < tiles.length) setIdx(next);
         else if (safeIdx < tiles.length - 1) setIdx(tiles.length - 1);
         return true;
       }
       if (action === 'UP') {
-        if (safeIdx >= COLS) setIdx(safeIdx - COLS);
+        if (safeIdx >= cols) setIdx(safeIdx - cols);
         return true;
       }
       if (action === 'OK') {
@@ -63,7 +63,7 @@ export default function TvDirectoryView({
       return false;
     };
     return registerKeyHandler(handler);
-  }, [registerKeyHandler, tiles, safeIdx, onSelectTile, onRequestRail]);
+  }, [registerKeyHandler, tiles, safeIdx, cols, onSelectTile, onRequestRail]);
 
   return (
     <div className="tvx-grid-page">
@@ -75,7 +75,7 @@ export default function TvDirectoryView({
         </div>
       </header>
 
-      <div className="tvx-dir-grid">
+      <div className={'tvx-dir-grid tvx-dir-grid--' + cols}>
         {tiles.map((tile, i) => {
           const isFocused = isActive && i === safeIdx;
           return (
@@ -89,8 +89,8 @@ export default function TvDirectoryView({
               onClick={() => onSelectTile(tile, { idx: i })}
             >
               <div className="tvx-dir-tile-top">
-                <span className="tvx-dir-tile-icon" aria-hidden="true">{tile.icon}</span>
                 {tile.code && <span className="tvx-dir-tile-code">{tile.code}</span>}
+                <ChevronRight size={20} className="tvx-dir-tile-arrow" aria-hidden="true" />
               </div>
               <div>
                 <div className="tvx-dir-tile-name">{tile.label}</div>

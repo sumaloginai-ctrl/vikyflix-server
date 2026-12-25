@@ -1936,7 +1936,6 @@ function _isExcludedItemImpl(t) {
   const homeGenreShelves = useMemo(() => {
     const shelves = [];
     for (const g of GENRE_RULES) {
-      if (IS_TV && shelves.length >= 3) break;
       const items = unifiedCatalog
         .filter(m => (m._primaryGenre || pickPrimaryGenre(m._genres || [])) === g.id && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
         .sort((a, b) => {

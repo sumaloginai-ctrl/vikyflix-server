@@ -57,10 +57,15 @@ export default function TvHome({
   useEffect(() => {
     if (!isActive || !shelves.length) return;
     if (zone === 'hero') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
       focusEl(heroBtnRefs.current[heroCol]);
+    } else if (clampedRow === 0) {
+      // Keep the full preview stage visible at the top on boot & row 0 (no 720p title clipping!)
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      focusEl(itemRefs.current['0:' + clampedCol], { block: 'nearest', inline: 'center' });
     } else {
       const key = clampedRow + ':' + clampedCol;
-      focusEl(itemRefs.current[key], { block: 'nearest', inline: 'center' });
+      focusEl(itemRefs.current[key], { block: 'center', inline: 'center' });
     }
   }, [isActive, zone, heroCol, clampedRow, clampedCol, shelves.length]);
 
@@ -232,16 +237,19 @@ export default function TvHome({
         </div>
       </section>
 
-      {/* Bottom horizontal poster rails */}
+      {/* Horizontal poster rails */}
       <div className="tvx-shelves">
         {shelves.map((shelf, rIdx) => (
           <section key={shelf.id} className="tvx-shelf" aria-label={shelf.title}>
             <div className="tvx-shelf-head">
               <h2 className="tvx-shelf-title">
-                {shelf.icon && <span aria-hidden="true">{shelf.icon}</span>}
                 <span>{shelf.title}</span>
               </h2>
-              <span className="tvx-shelf-count">{shelf.countLabel || (shelf.items.length + ' titles')}</span>
+              {shelf.onSeeAll && (
+                <span className="tvx-shelf-seeall" aria-hidden="true">
+                  See all <ChevronRight size={14} />
+                </span>
+              )}
             </div>
 
             <div className="tvx-rail-track">
@@ -251,6 +259,7 @@ export default function TvHome({
                 const meta = shelf.isContinue && item.watchPct != null
                   ? item.watchPct + '% watched'
                   : getCardMetaLine(item);
+                const shouldEager = rIdx <= 1 && cIdx < 8;
                 return (
                   <button
                     key={shelf.id + ':' + (item.id || cIdx)}
@@ -270,6 +279,7 @@ export default function TvHome({
                         src={shelf.isContinue ? (getMediaBackdrop(item) || getMediaPoster(item)) : getMediaPoster(item)}
                         alt={formatCleanTitle(item.title)}
                         ratio={shelf.isContinue ? '16 / 9' : '2 / 3'}
+                        eager={shouldEager}
                         className="tvx-card-poster"
                       />
                       {rating && !shelf.isTop10 && (

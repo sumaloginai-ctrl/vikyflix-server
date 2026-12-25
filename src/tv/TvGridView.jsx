@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Star, Film } from 'lucide-react';
 import Poster from '../components/Poster';
 import { formatCleanTitle, getMediaPoster } from '../utils/mediaUtils';
-import { getCardMetaLine, getItemRating, getItemYearNum, isItemSeries, focusEl } from './tvKeys';
+import { getCardMetaLine, getItemGenres, getItemRating, getItemYearNum, isItemSeries, focusEl } from './tvKeys';
 
 const COLS = 5;
 const BATCH = 30;
@@ -40,7 +40,8 @@ export default function TvGridView({
   const filtered = useMemo(() => {
     let list = Array.isArray(items) ? items : [];
     if (genreFilter && genreFilter !== 'All') {
-      list = list.filter((m) => (m._genres || []).includes(genreFilter));
+      const target = genreFilter.toLowerCase();
+      list = list.filter((m) => getItemGenres(m).some((g) => g.toLowerCase() === target));
     }
     if (sortBy === 'recent') return list;
     const copy = list.slice();
@@ -68,7 +69,7 @@ export default function TvGridView({
 
   const genreChips = useMemo(() => {
     if (!showFilters || !genres.length) return [];
-    return ['All'].concat(genres.slice(0, 8).map((g) => g.id));
+    return ['All'].concat(genres.map((g) => g.id));
   }, [showFilters, genres]);
 
   const [zone, setZone] = useState(() => {
@@ -307,6 +308,7 @@ export default function TvGridView({
                     src={getMediaPoster(item)}
                     alt={formatCleanTitle(item.title)}
                     ratio="2 / 3"
+                    eager={idx < 10}
                     className="tvx-card-poster"
                   />
                   {rating && (

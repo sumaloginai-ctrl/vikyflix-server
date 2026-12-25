@@ -45,11 +45,15 @@ function Poster({
 
   const title = alt || item?.title || '';
   const imgRef = useRef(null);
+  const retryTimerRef = useRef(null);
   const [attempt, setAttempt] = useState(0);
 
   const finalSrc = useMemo(() => {
     if (!resolved) return '';
-    if (attempt > 0 && resolved.startsWith('/')) return `${resolved}?retry=${attempt}`;
+    if (attempt > 0) {
+      const sep = resolved.includes('?') ? '&' : '?';
+      return `${resolved}${sep}retry=${attempt}`;
+    }
     return resolved;
   }, [resolved, attempt]);
 
@@ -61,6 +65,10 @@ function Poster({
 
   // A new URL resets state and checks if it's already in the decoded cache
   useEffect(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     if (!resolved) {
       setStatus('error');
     } else if (loadedPosterUrls.has(resolved)) {
@@ -71,28 +79,49 @@ function Poster({
     setAttempt(0);
   }, [resolved]);
 
+  useEffect(() => () => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
   const handleLoad = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    if (resolved) loadedPosterUrls.add(resolved);
     if (finalSrc) loadedPosterUrls.add(finalSrc);
     setStatus('ready');
-  }, [finalSrc]);
+  }, [resolved, finalSrc]);
 
   const handleError = useCallback(() => {
+    if (attempt < 1 && resolved) {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = setTimeout(() => {
+        retryTimerRef.current = null;
+        setAttempt(a => (a < 1 ? a + 1 : a));
+      }, 900);
+      return;
+    }
     console.warn(`[Poster] failed to load artwork: ${finalSrc}`);
     setStatus('error');
-  }, [finalSrc]);
+  }, [attempt, resolved, finalSrc]);
 
   // Synchronous ref callback handles browser-cached images before paint
   const setImgNode = useCallback((img) => {
     imgRef.current = img;
     if (img && img.complete) {
       if (img.naturalWidth > 0) {
+        if (resolved) loadedPosterUrls.add(resolved);
         if (finalSrc) loadedPosterUrls.add(finalSrc);
         setStatus('ready');
-      } else {
+      } else if (attempt >= 1) {
         setStatus('error');
       }
     }
-  }, [finalSrc]);
+  }, [resolved, finalSrc, attempt]);
 
   const retry = useCallback((e) => {
     e.stopPropagation();

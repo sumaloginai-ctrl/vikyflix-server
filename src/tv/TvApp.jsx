@@ -132,11 +132,11 @@ export default function TvApp({
 
   const homeShelves = useMemo(() => {
     const out = [];
+    const indianRe = /hindi|tamil|telugu|malayalam|kannada|punjabi|gujarati|marathi|bengali/i;
     if (continueWatchingList.length) {
       out.push({
         id: 'continue',
         title: 'Continue Watching',
-        icon: '⏱',
         items: continueWatchingList.slice(0, 14),
         isContinue: true
       });
@@ -145,7 +145,6 @@ export default function TvApp({
       out.push({
         id: 'new',
         title: 'New Releases',
-        icon: '✨',
         items: freshReleasesShelf,
         fullItems: unifiedCatalog.slice(0, 180),
         onSeeAll: true
@@ -155,20 +154,9 @@ export default function TvApp({
       out.push({
         id: 'top10',
         title: 'Top 10 on MovieFlix',
-        icon: '🏆',
         items: top10Movies,
         fullItems: allCatalogMovies.slice(0, 120),
         isTop10: true,
-        onSeeAll: true
-      });
-    }
-    if (recentlyAddedShelf.length) {
-      out.push({
-        id: 'recent',
-        title: 'Recently Added',
-        icon: '🆕',
-        items: recentlyAddedShelf,
-        fullItems: unifiedCatalog.slice(0, 180),
         onSeeAll: true
       });
     }
@@ -176,19 +164,12 @@ export default function TvApp({
       out.push({
         id: 'indian',
         title: 'Indian Cinema',
-        icon: '🇮🇳',
         items: indianMoviesShelf,
-        fullItems: allCatalogMovies.filter((m) => String(m.countryName || '') === 'India' || getItemLanguages(m).some((l) => /hindi|tamil|telugu|malayalam|kannada/i.test(l))).slice(0, 240),
-        onSeeAll: true
-      });
-    }
-    if (holidayShelf.length) {
-      out.push({
-        id: 'holiday',
-        title: 'Holiday Picks',
-        icon: '🎄',
-        items: holidayShelf,
-        fullItems: holidayShelf,
+        fullItems: unifiedCatalog.filter((m) =>
+          String(m.countryName || '').trim() === 'India' ||
+          indianRe.test(String(m.originalLanguage || '')) ||
+          getItemLanguages(m).some((l) => indianRe.test(l))
+        ).slice(0, 240),
         onSeeAll: true
       });
     }
@@ -197,9 +178,28 @@ export default function TvApp({
       out.push({
         id: 'genre-' + g.id,
         title: g.title,
-        icon: g.icon,
         items: g.items,
-        fullItems: allCatalogMovies.filter((m) => getItemGenres(m).indexOf(g.id) >= 0).slice(0, 240),
+        fullItems: unifiedCatalog.filter((m) =>
+          getItemGenres(m).some((x) => x.toLowerCase() === String(g.id || '').toLowerCase())
+        ).slice(0, 240),
+        onSeeAll: true
+      });
+    }
+    if (recentlyAddedShelf.length) {
+      out.push({
+        id: 'recent',
+        title: 'Recently Added',
+        items: recentlyAddedShelf,
+        fullItems: unifiedCatalog.slice(0, 180),
+        onSeeAll: true
+      });
+    }
+    if (holidayShelf.length) {
+      out.push({
+        id: 'holiday',
+        title: 'Holiday Picks',
+        items: holidayShelf,
+        fullItems: holidayShelf,
         onSeeAll: true
       });
     }
@@ -207,29 +207,35 @@ export default function TvApp({
   }, [continueWatchingList, freshReleasesShelf, top10Movies, recentlyAddedShelf, indianMoviesShelf, holidayShelf, homeGenreShelves, unifiedCatalog, allCatalogMovies]);
 
   const genreTiles = useMemo(() => genresList.map((g) => {
-    const count = allCatalogMovies.filter((m) => getItemGenres(m).indexOf(g.id) >= 0).length;
+    const target = String(g.id || '').toLowerCase();
+    const items = unifiedCatalog.filter((m) =>
+      getItemGenres(m).some((x) => x.toLowerCase() === target)
+    );
     return {
       id: g.id,
       label: g.label,
-      icon: g.icon,
+      code: g.id.slice(0, 3).toUpperCase(),
       bg: g.color,
-      sub: count + ' movies',
-      items: allCatalogMovies.filter((m) => getItemGenres(m).indexOf(g.id) >= 0)
+      sub: items.length + (items.length === 1 ? ' title' : ' titles'),
+      items
     };
-  }), [genresList, allCatalogMovies]);
+  }), [genresList, unifiedCatalog]);
 
   const languageTiles = useMemo(() => languagesList.map((l) => {
-    const items = allCatalogMovies.filter((m) => getItemLanguages(m).indexOf(l.name) >= 0);
+    const target = String(l.name || '').toLowerCase();
+    const items = unifiedCatalog.filter((m) =>
+      getItemLanguages(m).some((x) => x.toLowerCase() === target) ||
+      String(m.originalLanguage || '').toLowerCase() === target
+    );
     return {
       id: l.name,
       label: l.name,
       code: l.code,
-      icon: l.icon,
       bg: l.bg,
       sub: l.label + ' \u00B7 ' + items.length,
       items
     };
-  }), [languagesList, allCatalogMovies]);
+  }), [languagesList, unifiedCatalog]);
 
   const openDetails = useCallback((item, callerFocus) => {
     if (!item) return;
@@ -538,10 +544,11 @@ export default function TvApp({
           key="tab-genres"
           eyebrow="GENRE UNIVERSE"
           title="Browse by Genre"
+          cols={5}
           tiles={genreTiles}
           isActive={viewActive}
           initialFocus={tabFocusMap.genres || null}
-          onSelectTile={(tile, f) => openGrid({ title: tile.label + ' Movies', items: tile.items, showFilters: true }, f)}
+          onSelectTile={(tile, f) => openGrid({ title: tile.label, subtitle: tile.sub, items: tile.items, showFilters: true }, f)}
           onRequestRail={openRail}
           registerKeyHandler={viewActive ? registerKeyHandler : null}
         />
@@ -554,6 +561,7 @@ export default function TvApp({
           key="tab-languages"
           eyebrow="REGIONAL CINEMA"
           title="Browse by Language"
+          cols={4}
           tiles={languageTiles}
           isActive={viewActive}
           initialFocus={tabFocusMap.languages || null}

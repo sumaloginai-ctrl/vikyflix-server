@@ -200,7 +200,7 @@ html.tv-mode .cw-modal-overlay button:focus {
   z-index: 20 !important;
 }
 
-/* TV player popup menus (Quality / Audio / Speed / Subtitles / Sleep):
+/* TV player popup menus (Quality / Audio / Speed / Subtitles):
    high-contrast inset highlight so focus never clips at scrollable edges. */
 html.tv-mode .pro-player-root .floating-menu {
   padding: 10px !important;
@@ -210,7 +210,6 @@ html.tv-mode .pro-player-root .floating-menu {
 }
 
 html.tv-mode .pro-player-root .floating-menu .menu-option:focus,
-html.tv-mode .pro-player-root .floating-menu .ply-sleep-option:focus,
 html.tv-mode .pro-player-root .floating-menu .sub-action-pill:focus {
   background: #e50914 !important;
   color: #ffffff !important;

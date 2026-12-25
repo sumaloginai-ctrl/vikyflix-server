@@ -44,7 +44,9 @@ export function getItemRating(item) {
 
 export function getItemGenres(item) {
   if (!item) return [];
-  const raw = item._genres || (item.metadata && item.metadata.genres) ||
+  const raw = (Array.isArray(item._genres) && item._genres.length ? item._genres : null) ||
+    (Array.isArray(item.genres) && item.genres.length ? item.genres : null) ||
+    (item.metadata && Array.isArray(item.metadata.genres) && item.metadata.genres.length ? item.metadata.genres : null) ||
     (typeof item.genre === 'string' ? item.genre.split(',').map((s) => s.trim()) : []);
   const arr = Array.isArray(raw) ? raw : [raw];
   return arr.map((g) => String(g || '').trim()).filter(Boolean);

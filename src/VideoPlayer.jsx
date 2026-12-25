@@ -36,8 +36,7 @@ import {
   SkipBack,
   SkipForward,
   TriangleAlert,
-  Clapperboard,
-  Timer
+  Clapperboard
 } from 'lucide-react';
 
 import { API_BASE } from './config';
@@ -106,8 +105,7 @@ const ONLINE_QUALITY_OPTIONS = [
 // Player quality-of-life features (2.11.5)
 //  1. subtitle language memory — remember the last language the user picked
 //     and auto-select it on the next title
-//  2. sleep timer — per-session, never persisted
-//  3. up next — last-30s prompt + auto-advance for series episodes
+//  2. up next — last-30s prompt + auto-advance for series episodes
 // The only thing that persists is the subtitle preference; it stays
 // device-local like the other `vikyflix_*` keys and is never sent anywhere.
 // ---------------------------------------------------------------------------
@@ -198,9 +196,6 @@ function persistSubtitlePreference(langKey, mode) {
     if (mode === 'on' || mode === 'off') localStorage.setItem(SUB_MODE_STORAGE_KEY, mode);
   } catch (e) {}
 }
-
-// Sleep timer options — session only (the brief forbids persisting this).
-const SLEEP_TIMER_MINUTES = [15, 30, 45, 60];
 
 // Up next: show the prompt inside the last 30s, then give the viewer a 10s
 // window with Play next / Cancel before auto-advancing.
@@ -400,19 +395,10 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   // The title/episode key the remembered language was already applied to.
   const subtitleAutoAppliedRef = useRef('');
 
-  // ---- Feature 2: sleep timer (session only) ----------------------------
-  // null = off; { mode: 'minutes', minutes, endsAt } or { mode: 'episode' }.
-  const [sleepTimer, setSleepTimer] = useState(null);
-  const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
-  // True right after the timer stopped playback. Suppresses the Up Next prompt
-  // until the viewer deliberately resumes playing (Feature 3 must never pop a
-  // frozen auto-advance card onto a sleep-stopped video).
-  const [sleepExpired, setSleepExpired] = useState(false);
-  const sleepTimerRef = useRef(null);
-  const sleepFinishedRef = useRef(false);
-  const sleepToastTimeoutRef = useRef(null);
+  // Transient toast timer (shared by Audio, Quality, Speed, Subtitles feedback)
+  const toastTimeoutRef = useRef(null);
 
-  // ---- Feature 3: up next ----------------------------------------------
+  // ---- Up Next ----------------------------------------------------------
   const [upNextRemainingSec, setUpNextRemainingSec] = useState(UP_NEXT_COUNTDOWN_SECONDS);
   const [upNextCancelledFor, setUpNextCancelledFor] = useState('');
   const upNextAdvanceGuardRef = useRef(false);
@@ -520,6 +506,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   const titleUnavailableRef = useRef(false);
   const [resolveGateTick, setResolveGateTick] = useState(0);
   const resolveGateOpenRef = useRef(!isOnlineTitle); // gate: may <video> load yet?
+  const resolvedMediaIdRef = useRef(null); // skip redundant HEAD probe on quality/audio switch
   // Did the current streamUrl ever deliver data? A MEDIA_ERR_SRC_NOT_SUPPORTED
   // (code 4) that fires BEFORE any data means the resolve-backed source was
   // rejected right after load — the signature of a dead id.
@@ -904,7 +891,6 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         }
         const preferred =
           openMenu.querySelector('.menu-option.selected') ||
-          openMenu.querySelector('.ply-sleep-option.is-selected') ||
           openMenu.querySelector(TV_CTRL_SEL);
         if (preferred && typeof preferred.focus === 'function') {
           preferred.focus({ preventScroll: true });
@@ -1077,95 +1063,37 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     };
   }, []);
 
-  // ---- Feature 2: sleep timer -------------------------------------------
-  // Session-only deadline; the 1s interval only reads the clock, so a
-  // throttled/backgrounded tab still expires on its first tick after waking.
-  // Nothing is persisted and every timer below is cleared on unmount.
-  const flashSleepToast = useCallback((message) => {
-    if (sleepToastTimeoutRef.current) clearTimeout(sleepToastTimeoutRef.current);
+  // Shared transient toast helper (Audio / Quality / Speed / Subtitles)
+  const flashToast = useCallback((message) => {
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     setViewToast(message);
-    sleepToastTimeoutRef.current = setTimeout(() => {
-      sleepToastTimeoutRef.current = null;
+    toastTimeoutRef.current = setTimeout(() => {
+      toastTimeoutRef.current = null;
       setViewToast(null);
     }, 2400);
   }, []);
 
-  // Pause playback and end the watch session through the SAME idempotent path
-  // the unmount / pagehide hooks use (endWatchSession nulls the session before
-  // reporting, so the later unmount can never queue a second play_end).
-  const stopForSleepTimer = useCallback(() => {
-    const video = videoRef.current;
-    if (video && !video.paused) {
-      try { video.pause(); } catch (e) {}
+  // Immediately stop and detach the underlying <video>/HLS pipeline so audio
+  // never lingers after pressing Back/Close on Android TV WebViews.
+  const stopMediaImmediately = useCallback(() => {
+    if (hlsRef.current) {
+      try { hlsRef.current.destroy(); } catch (e) {}
+      hlsRef.current = null;
     }
-    setIsPlaying(false);
-    pauseTimestampRef.current = Date.now();
-    try { if (endWatchSessionRef.current) endWatchSessionRef.current(); } catch (e) {}
-    setSleepTimer(null);
-    sleepTimerRef.current = null;
-    setSleepRemainingSec(0);
-    setSleepExpired(true);
-    triggerShowControls();
-  }, [triggerShowControls]);
-
-  const clearSleepTimer = useCallback(() => {
-    setSleepTimer(null);
-    sleepTimerRef.current = null;
-    setSleepRemainingSec(0);
-    sleepFinishedRef.current = false;
+    const video = videoRef.current;
+    if (video) {
+      try { video.pause(); } catch (e) {}
+      try { video.muted = true; } catch (e) {}
+      try { video.removeAttribute('src'); } catch (e) {}
+      try { video.load(); } catch (e) {}
+    }
+    try { window.VFPipNative?.setPlaybackActive(false); } catch (e) {}
   }, []);
 
-  const chooseSleepTimer = useCallback((value) => {
-    // A fresh choice re-arms the player: the previous expiry (if any) must not
-    // keep suppressing the Up Next prompt.
-    setSleepExpired(false);
-    if (value === 'off') {
-      clearSleepTimer();
-      flashSleepToast('Sleep timer off');
-    } else if (value === 'episode') {
-      sleepFinishedRef.current = false;
-      const next = { mode: 'episode' };
-      sleepTimerRef.current = next;
-      setSleepTimer(next);
-      setSleepRemainingSec(0);
-      flashSleepToast('Sleep timer: end of episode');
-    } else {
-      const minutes = Number(value);
-      if (!minutes || minutes < 1) return;
-      sleepFinishedRef.current = false;
-      const next = { mode: 'minutes', minutes, endsAt: Date.now() + minutes * 60000 };
-      sleepTimerRef.current = next;
-      setSleepTimer(next);
-      setSleepRemainingSec(minutes * 60);
-      flashSleepToast(`Sleep timer: ${minutes} min`);
-    }
-    setShowQualityMenu(false);
-    restoreMenuTriggerFocus();
-    triggerShowControls();
-  }, [clearSleepTimer, flashSleepToast, restoreMenuTriggerFocus, triggerShowControls]);
-
-  // Expiry tick. Only armed for a minutes-based timer; the guard makes expiry
-  // run exactly once even if a stale tick races the state clear.
-  useEffect(() => {
-    if (!sleepTimer || sleepTimer.mode !== 'minutes') return undefined;
-    const endsAt = sleepTimer.endsAt;
-    const tick = () => {
-      const left = endsAt - Date.now();
-      if (left <= 0) {
-        setSleepRemainingSec(0);
-        if (!sleepFinishedRef.current) {
-          sleepFinishedRef.current = true;
-          stopForSleepTimer();
-          flashSleepToast('Sleep timer ended');
-        }
-        return;
-      }
-      setSleepRemainingSec(Math.ceil(left / 1000));
-    };
-    tick();
-    const intervalId = setInterval(tick, 1000);
-    return () => clearInterval(intervalId);
-  }, [sleepTimer, stopForSleepTimer, flashSleepToast]);
+  const safeClose = useCallback(() => {
+    stopMediaImmediately();
+    if (onClose) onClose();
+  }, [stopMediaImmediately, onClose]);
 
   // ---- native Android PiP (task-20, web/android/PIP_NOTES.md) -----------
   // The mobile APK injects window.VFPipNative; browsers, the TV flavor and
@@ -1360,11 +1288,11 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       video.playbackRate = speed;
       setPlaybackSpeed(speed);
       setShowSpeedMenu(false);
-      flashSleepToast(speed === 1.0 ? 'Speed: Normal (1.0x)' : `Speed: ${speed}x`);
+      flashToast(speed === 1.0 ? 'Speed: Normal (1.0x)' : `Speed: ${speed}x`);
     }
     restoreMenuTriggerFocus();
     triggerShowControls();
-  }, [flashSleepToast, restoreMenuTriggerFocus, triggerShowControls]);
+  }, [flashToast, restoreMenuTriggerFocus, triggerShowControls]);
 
   // Portrait size control: the stored `viewMode` belongs to landscape (writing
   // it from portrait would change what landscape opens with next time), so a
@@ -1430,14 +1358,16 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     }
     if (v) {
       try { v.pause(); } catch (e) {}
+      try { v.removeAttribute('src'); } catch (e) {}
+      try { v.load(); } catch (e) {}
     }
     setSelectedQuality(q);
     setShowQualityMenu(false);
     restoreMenuTriggerFocus();
     const pool = isOnlineMovieRef.current ? ONLINE_QUALITY_OPTIONS : QUALITY_OPTIONS;
     const found = pool.find(item => item.id === q);
-    flashSleepToast(found ? `Quality: ${found.label}` : q);
-  }, [selectedQuality, flashSleepToast, restoreMenuTriggerFocus]);
+    flashToast(found ? `Quality: ${found.label}` : q);
+  }, [selectedQuality, flashToast, restoreMenuTriggerFocus]);
 
   // Fullscreen Handler - Guaranteed 1-Click Toggle
   const toggleFullscreen = useCallback(() => {
@@ -1768,6 +1698,15 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
       return;
     }
 
+    // Quality/audio switch on a title already verified playable: skip the
+    // redundant HEAD round-trip so switching to 1080p (FHD) starts immediately.
+    if (mediaId && resolvedMediaIdRef.current === mediaId && !titleUnavailableRef.current) {
+      resolveGateOpenRef.current = true;
+      probeVerdictRef.current = 'ok';
+      setResolveGateTick(t => t + 1);
+      return;
+    }
+
     let dead = false;
     resolveGateOpenRef.current = false;
     probeVerdictRef.current = null;
@@ -1789,7 +1728,10 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         markTitleUnavailable(mediaId);
         return;
       }
-      if (verdict === 'ok' && mediaId) retriedOnceIds.delete(mediaId);
+      if (verdict === 'ok' && mediaId) {
+        retriedOnceIds.delete(mediaId);
+        resolvedMediaIdRef.current = mediaId;
+      }
       resolveGateOpenRef.current = true;
       setResolveGateTick(t => t + 1); // re-run the init effect, gate now open
     })();
@@ -2055,18 +1997,18 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     }
   }, [isPlaying, showOnlineSubModal, triggerShowControls]);
 
-  // Timers are cleared when the player goes away.
+  // Timers and active media playback are torn down immediately on unmount so
+  // audio/decoding never continues after leaving the player on Android TV.
   useEffect(() => {
     return () => {
       if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
       if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (hudTimeoutRef.current) clearTimeout(hudTimeoutRef.current);
-      // Feature 2 — the sleep-timer toast owns its own timeout; clear it too so
-      // closing the player can never leave a timer behind.
-      if (sleepToastTimeoutRef.current) clearTimeout(sleepToastTimeoutRef.current);
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+      stopMediaImmediately();
     };
-  }, []);
+  }, [stopMediaImmediately]);
 
   // Single tap toggles the chrome. Shared by mouse clicks and the delayed
   // touch path (a second tap inside the window becomes a seek instead).
@@ -2387,7 +2329,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
         e.preventDefault();
         e.stopPropagation();
         if (handlePlayerBack()) return;
-        onClose();
+        safeClose();
         return;
       }
 
@@ -2449,7 +2391,6 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
               if (!openMenu.contains(ae)) {
                 const firstOpt =
                   openMenu.querySelector('.menu-option.selected') ||
-                  openMenu.querySelector('.ply-sleep-option.is-selected') ||
                   tvVisibleControls(pr)[0]?.el;
                 if (firstOpt) {
                   firstOpt.focus({ preventScroll: true });
@@ -2627,7 +2568,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seekBy, adjustVolume, toggleFullscreen, toggleMute, cycleViewMode, onClose, showOnlineSubModal, handlePlayerBack, triggerShowControls, flashSeekHint]);
+  }, [togglePlay, seekBy, adjustVolume, toggleFullscreen, toggleMute, cycleViewMode, safeClose, showOnlineSubModal, handlePlayerBack, triggerShowControls, flashSeekHint]);
 
   // Fullscreen & Orientation Listeners
   useEffect(() => {
@@ -3109,7 +3050,6 @@ const ISO_LANG_MAP = {
   // buttons. No prompt for movies, no prompt without a next episode.
   const upNextEpisodeKey = `${String(media.id || '')}:${activeSeasonNumber || 0}:${activeEpisodeNumber || 0}`;
   const secondsLeftInEpisode = fullMovieDuration > 0 ? fullMovieDuration - currentTime : Infinity;
-  const sleepEndOfEpisodeActive = Boolean(sleepTimer && sleepTimer.mode === 'episode');
   const upNextShouldShow = Boolean(
     isSeriesShow &&
       nextEpisode &&
@@ -3117,8 +3057,6 @@ const ISO_LANG_MAP = {
       !pipActive &&
       !titleUnavailable &&
       !streamError &&
-      !sleepEndOfEpisodeActive &&
-      !sleepExpired &&
       currentTime > 0 &&
       fullMovieDuration > 0 &&
       secondsLeftInEpisode > 0.25 &&
@@ -3579,11 +3517,10 @@ const ISO_LANG_MAP = {
         onWaiting={() => setLoading(true)}
         onPlaying={() => {
           everHadDataRef.current = true;
+          if (mediaId) resolvedMediaIdRef.current = mediaId;
           setLoading(false);
           setStreamError(null);
           setIsPlaying(true);
-          // Deliberate resume after a sleep-timer stop re-arms Up Next.
-          setSleepExpired(false);
           beginWatchSession();
           // Native PiP: playback is live — arm the Home-button auto-PiP.
           setPipPlaybackActive(true);
@@ -3598,13 +3535,6 @@ const ISO_LANG_MAP = {
           setIsPlaying(false);
           endWatchSession();
           setPipPlaybackActive(false);
-          // Feature 2 — an "End of episode" sleep timer fires here: stop at the
-          // end of this episode instead of showing/advancing Up Next.
-          if (sleepTimerRef.current && sleepTimerRef.current.mode === 'episode' && !sleepFinishedRef.current) {
-            sleepFinishedRef.current = true;
-            stopForSleepTimer();
-            flashSleepToast('Sleep timer ended');
-          }
         }}
         onError={() => {
           // Native PiP: first statement on purpose — every early return below
@@ -3722,7 +3652,7 @@ const ISO_LANG_MAP = {
             className="ply-mini-chrome-btn ply-mini-close"
             onClick={(e) => {
               e.stopPropagation();
-              onClose();
+              safeClose();
             }}
             title="Close player"
             aria-label="Close player"
@@ -3752,7 +3682,7 @@ const ISO_LANG_MAP = {
                 <RotateCcw size={16} />
                 <span>Retry</span>
               </button>
-              <button className="player-error-btn close" onClick={onClose}>
+              <button className="player-error-btn close" onClick={safeClose}>
                 <X size={16} />
                 <span>Close Player</span>
               </button>
@@ -3770,7 +3700,7 @@ const ISO_LANG_MAP = {
             <h3>This title isn&apos;t available right now</h3>
             <p>It may no longer be available in the source catalog. Everything else in your library still works.</p>
             <div className="player-error-actions">
-              <button className="player-error-btn close" onClick={onClose} autoFocus>
+              <button className="player-error-btn close" onClick={safeClose} autoFocus>
                 <ArrowLeft size={16} />
                 <span>Back</span>
               </button>
@@ -3786,7 +3716,7 @@ const ISO_LANG_MAP = {
             className="player-back-btn"
             onClick={(e) => {
               e.stopPropagation();
-              onClose();
+              safeClose();
             }}
             title="Exit Player"
             aria-label="Exit player"
@@ -3800,21 +3730,6 @@ const ISO_LANG_MAP = {
                 <span className="ply-episode-chip">S{activeSeasonNumber} · E{activeEpisodeNumber}</span>
               )}
               <span className="top-quality-chip">{qualityTag}</span>
-              {/* Feature 2 — subtle sleep-timer countdown ("45m", "0:30" in the
-                  last minute). Chip only; the timer is set from the settings
-                  menu, so there is no extra top-bar control on a phone. */}
-              {sleepTimer && (
-                <span className="ply-sleep-chip" title="Sleep timer active">
-                  <Timer size={11} />
-                  <span>
-                    {sleepTimer.mode === 'episode'
-                      ? 'End of ep.'
-                      : sleepRemainingSec >= 60
-                      ? `${Math.ceil(sleepRemainingSec / 60)}m`
-                      : formatTime(Math.max(1, sleepRemainingSec))}
-                  </span>
-                </span>
-              )}
               {media.year && <span>• {media.year}</span>}
               {media.category && <span>• {media.category}</span>}
             </div>
@@ -3864,7 +3779,7 @@ const ISO_LANG_MAP = {
                         if (v && v.currentTime > 1) audioResumeRef.current = v.currentTime;
                         setSelectedAudioIndex(vi === 0 ? null : vi);
                         setShowAudioMenu(false);
-                        flashSleepToast(`Audio: ${ver.language}`);
+                        flashToast(`Audio: ${ver.language}`);
                         restoreMenuTriggerFocus();
                         triggerShowControls();
                       }}
@@ -3880,7 +3795,7 @@ const ISO_LANG_MAP = {
                       onClick={() => {
                         setSelectedAudioIndex(null);
                         setShowAudioMenu(false);
-                        flashSleepToast('Audio: Default');
+                        flashToast('Audio: Default');
                         restoreMenuTriggerFocus();
                         triggerShowControls();
                       }}
@@ -3895,7 +3810,7 @@ const ISO_LANG_MAP = {
                         onClick={() => {
                           setSelectedAudioIndex(trk.index);
                           setShowAudioMenu(false);
-                          flashSleepToast(`Audio: ${trk.label}`);
+                          flashToast(`Audio: ${trk.label}`);
                           restoreMenuTriggerFocus();
                           triggerShowControls();
                         }}
@@ -3951,41 +3866,6 @@ const ISO_LANG_MAP = {
                     </button>
                   );
                 })}
-
-                {/* Feature 2 — the sleep timer lives in this settings menu so
-                    the phone top bar gains no extra icon (no added clutter).
-                    Options are compact 44px pills in a 2-column grid. */}
-                <div className="ply-sleep-section">
-                  <div className="menu-title">Sleep Timer</div>
-                  <div className="ply-sleep-grid" role="group" aria-label="Sleep timer">
-                    <button
-                      type="button"
-                      className={`ply-sleep-option ${!sleepTimer ? 'is-selected' : ''}`}
-                      onClick={() => chooseSleepTimer('off')}
-                    >
-                      Off
-                    </button>
-                    {SLEEP_TIMER_MINUTES.map((minutes) => (
-                      <button
-                        key={minutes}
-                        type="button"
-                        className={`ply-sleep-option ${sleepTimer?.mode === 'minutes' && sleepTimer.minutes === minutes ? 'is-selected' : ''}`}
-                        onClick={() => chooseSleepTimer(minutes)}
-                      >
-                        {minutes} min
-                      </button>
-                    ))}
-                    {isSeriesShow && (
-                      <button
-                        type="button"
-                        className={`ply-sleep-option ply-sleep-option-wide ${sleepTimer?.mode === 'episode' ? 'is-selected' : ''}`}
-                        onClick={() => chooseSleepTimer('episode')}
-                      >
-                        End of episode
-                      </button>
-                    )}
-                  </div>
-                </div>
               </div>
             )}
           </div>
@@ -4100,7 +3980,7 @@ const ISO_LANG_MAP = {
                         rememberSubtitleChoice(null, 'off');
                         setActiveSubtitle({ type: 'none', label: 'Off' });
                         setShowSubtitleMenu(false);
-                        flashSleepToast('Subtitles: Off');
+                        flashToast('Subtitles: Off');
                         restoreMenuTriggerFocus();
                         triggerShowControls();
                       }}
@@ -4121,7 +4001,7 @@ const ISO_LANG_MAP = {
                           rememberSubtitleChoice(sub.label, 'on');
                           setActiveSubtitle({ type: 'embedded', index: sub.index, label: sub.label });
                           setShowSubtitleMenu(false);
-                          flashSleepToast(`Subtitles: ${sub.label}`);
+                          flashToast(`Subtitles: ${sub.label}`);
                           restoreMenuTriggerFocus();
                           triggerShowControls();
                         }}
@@ -4143,7 +4023,7 @@ const ISO_LANG_MAP = {
                           rememberSubtitleChoice(cs.label, 'on');
                           setActiveSubtitle(cs);
                           setShowSubtitleMenu(false);
-                          flashSleepToast(`Subtitles: ${cs.label}`);
+                          flashToast(`Subtitles: ${cs.label}`);
                           restoreMenuTriggerFocus();
                           triggerShowControls();
                         }}
@@ -4184,7 +4064,7 @@ const ISO_LANG_MAP = {
             className="quick-top-btn"
             onClick={(e) => {
               e.stopPropagation();
-              onClose();
+              safeClose();
             }}
             title="Close Player"
             aria-label="Close player"
