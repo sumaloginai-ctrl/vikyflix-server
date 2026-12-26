@@ -8,6 +8,7 @@ const http = require('http');
 const https = require('https');
 const dns = require('dns').promises;
 const { Readable } = require('stream');
+const { execFile } = require('child_process');
 require('dotenv').config();
 
 const { pruneCache } = require('./transcoder');
@@ -321,21 +322,53 @@ app.get('/api/poster/:hash', (req, res) => {
   return res.status(404).send('Poster not found');
 });
 
-// Size, modification time and SHA-256 of an APK, read off the event loop.
-// The update manifest quotes the hash, and hashing means reading the whole
-// file (5 MB: 20–30 ms of CPU plus the disk). That used to happen
-// synchronously on every /api/app/version request — and every app asks at
-// boot, twice, and again on each foreground. The hash changes only when the
-// file does, so it is computed once per (size, mtime) and served from memory.
-const apkFacts = new Map();                 // file → { size, mtimeMs, mtime, sha256 }
+// Size, modification time, SHA-256 and Git blob SHA-1 of an APK, read off
+// the event loop. Computed once per (size, mtime) and served from memory.
+// When the local file's Git blob matches `origin/main` and jsDelivr confirms
+// exact Content-Length + APK MIME type, public tunnel/cloud downloads 302 to
+// the immutable commit-pinned CDN (~3-5 MB/s vs ~170 KB/s over the tunnel).
+const APK_CDN_REPO = 'sumaloginai-ctrl/vikyflix-server';
+const apkFacts = new Map();                 // file → { size, mtimeMs, mtime, sha256, gitBlobSha }
+const apkCdnCache = new Map();              // `${repoFile}|${size}|${mtimeMs}` → { url, expiresAt }
+const apkCdnInflight = new Map();
+
+function runGitCommand(args) {
+  return new Promise((resolve) => {
+    execFile('git', args, { cwd: __dirname, timeout: 1500, windowsHide: true }, (err, stdout) => {
+      resolve(err ? '' : String(stdout || '').trim());
+    });
+  });
+}
+
+async function fileReadable(filePath) {
+  try {
+    await fs.promises.access(filePath, fs.constants.R_OK);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function findApkFile(names) {
+  for (const name of names) {
+    const root = path.join(__dirname, '..', name);
+    const local = path.join(__dirname, name);
+    if (await fileReadable(root)) return { apkPath: root, repoFile: name };
+    if (await fileReadable(local)) return { apkPath: local, repoFile: name };
+  }
+  return null;
+}
+
 async function describeApk(file) {
   let st;
   try { st = await fs.promises.stat(file); } catch (e) { return null; }
   const known = apkFacts.get(file);
   if (known && known.size === st.size && known.mtimeMs === st.mtimeMs) return known;
   try {
-    const sha256 = crypto.createHash('sha256').update(await fs.promises.readFile(file)).digest('hex');
-    const facts = { size: st.size, mtimeMs: st.mtimeMs, mtime: st.mtime, sha256 };
+    const buf = await fs.promises.readFile(file);
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+    const gitBlobSha = crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
+    const facts = { size: st.size, mtimeMs: st.mtimeMs, mtime: st.mtime, sha256, gitBlobSha };
     apkFacts.set(file, facts);
     return facts;
   } catch (e) {
@@ -343,18 +376,87 @@ async function describeApk(file) {
   }
 }
 
-// Direct 1-click download endpoint for MovieFlix Android APK
-app.get(['/download/app', '/movieflix.apk', '/vikyflix.apk', '/download'], (req, res) => {
-  const rootMovieFlix = path.join(__dirname, '..', 'MovieFlix.apk');
-  const serverMovieFlix = path.join(__dirname, 'MovieFlix.apk');
-  const apkPath = fs.existsSync(rootMovieFlix) ? rootMovieFlix : serverMovieFlix;
-  if (fs.existsSync(apkPath)) {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    return res.download(apkPath, 'MovieFlix.apk');
+async function resolveApkCdnUrl(repoFile, apkPath) {
+  const facts = await describeApk(apkPath);
+  if (!facts) return null;
+  const key = `${repoFile}|${facts.size}|${facts.mtimeMs}`;
+  const cached = apkCdnCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  if (apkCdnInflight.has(key)) return apkCdnInflight.get(key);
+
+  const task = (async () => {
+    try {
+      let targetCommit = '';
+      const originCommit = await runGitCommand(['rev-parse', '--verify', 'origin/main']);
+      if (/^[0-9a-f]{40}$/i.test(originCommit)) {
+        const treeLine = await runGitCommand(['ls-tree', 'origin/main', '--', repoFile]);
+        const m = treeLine.match(/^\d+\s+blob\s+([0-9a-f]{40})\s+/i);
+        if (!m || m[1].toLowerCase() !== facts.gitBlobSha.toLowerCase()) {
+          apkCdnCache.set(key, { url: null, expiresAt: Date.now() + 30000 });
+          return null;
+        }
+        targetCommit = originCommit;
+      } else if (/^[0-9a-f]{40}$/i.test(String(process.env.RENDER_GIT_COMMIT || ''))) {
+        targetCommit = String(process.env.RENDER_GIT_COMMIT).trim();
+      }
+      if (!targetCommit) {
+        apkCdnCache.set(key, { url: null, expiresAt: Date.now() + 60000 });
+        return null;
+      }
+      const candidate = `https://cdn.jsdelivr.net/gh/${APK_CDN_REPO}@${targetCommit}/${encodeURIComponent(repoFile)}`;
+      const headRes = await fetch(candidate, { method: 'HEAD', signal: AbortSignal.timeout(6000) });
+      const cl = Number(headRes.headers.get('content-length') || 0);
+      const ct = String(headRes.headers.get('content-type') || '');
+      if (headRes.ok && cl === facts.size && /android\.package-archive/i.test(ct)) {
+        apkCdnCache.set(key, { url: candidate, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return candidate;
+      }
+    } catch (e) { /* fall back to direct origin download */ }
+    apkCdnCache.set(key, { url: null, expiresAt: Date.now() + 15000 });
+    return null;
+  })().finally(() => apkCdnInflight.delete(key));
+
+  apkCdnInflight.set(key, task);
+  return task;
+}
+
+async function serveApkDownload(req, res, names, downloadName, notFoundMsg) {
+  const found = await findApkFile(names);
+  if (!found) return res.status(404).send(notFoundMsg);
+
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+
+  const host = String(req.headers.host || '');
+  const isPublic = Boolean(
+    req.headers['cf-connecting-ip'] ||
+    req.headers['x-forwarded-host'] ||
+    /vikyflix\.uk|onrender\.com/i.test(host)
+  );
+  if (req.method === 'GET' && isPublic && req.query.direct !== '1') {
+    const cdnUrl = await resolveApkCdnUrl(found.repoFile, found.apkPath);
+    if (cdnUrl) {
+      res.setHeader('X-Download-Via', 'jsdelivr-cdn');
+      return res.redirect(302, cdnUrl);
+    }
   }
-  return res.status(404).send('APK not found on server');
-});
+  return res.download(found.apkPath, downloadName);
+}
+
+// Warm APK CDN mirror checks right after boot so the first user update tap
+// redirects immediately without waiting for the HEAD probe.
+setTimeout(() => {
+  Promise.all([
+    findApkFile(['MovieFlix.apk']).then((f) => f && resolveApkCdnUrl(f.repoFile, f.apkPath)),
+    findApkFile(['MovieFlix-Share.apk']).then((f) => f && resolveApkCdnUrl(f.repoFile, f.apkPath)),
+    findApkFile(['MovieFlixTV.apk', 'MovieFlixTv.apk']).then((f) => f && resolveApkCdnUrl(f.repoFile, f.apkPath))
+  ]).catch(() => {});
+}, 2500);
+
+// Direct 1-click download endpoint for MovieFlix Android APK
+app.get(['/download/app', '/movieflix.apk', '/vikyflix.apk', '/download'], (req, res) => (
+  serveApkDownload(req, res, ['MovieFlix.apk'], 'MovieFlix.apk', 'APK not found on server')
+));
 
 // App version & update manifest endpoint.
 // ?platform=tv serves the dedicated Android TV app's track; the default
@@ -364,15 +466,8 @@ app.get('/api/app/version', async (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   const isTv = req.query.platform === 'tv';
   const apkNames = isTv ? ['MovieFlixTV.apk', 'MovieFlixTv.apk'] : ['MovieFlix.apk'];
-  let apkPath = null;
-  for (const name of apkNames) {
-    const root = path.join(__dirname, '..', name);
-    const local = path.join(__dirname, name);
-    // fs-sync-scan: ok — two fixed file names; nothing from the request reaches a path
-    if (fs.existsSync(root)) { apkPath = root; break; }
-    if (fs.existsSync(local)) { apkPath = local; break; }
-  }
-  const apk = apkPath ? await describeApk(apkPath) : null;
+  const found = await findApkFile(apkNames);
+  const apk = found ? await describeApk(found.apkPath) : null;
   res.json({
     versionCode: 139,
     versionName: '2.14.12',
@@ -410,31 +505,14 @@ app.get('/api/app/theme', (req, res) => {
 // Share build: identical app without REQUEST_INSTALL_PACKAGES — the one
 // permission Play Protect uses to show the blocking "harmful app" screen.
 // Send this link to other people; in-app updates fall back to the browser.
-app.get(['/download/share', '/movieflix-share.apk'], (req, res) => {
-  const candidates = [
-    path.join(__dirname, '..', 'MovieFlix-Share.apk'),
-    path.join(__dirname, 'MovieFlix-Share.apk')
-  ];
-  const shared = candidates.find(p => fs.existsSync(p));
-  if (shared) return res.download(shared, 'MovieFlix-Share.apk');
-  return res.status(404).send('Share build not found');
-});
+app.get(['/download/share', '/movieflix-share.apk'], (req, res) => (
+  serveApkDownload(req, res, ['MovieFlix-Share.apk'], 'MovieFlix-Share.apk', 'Share build not found')
+));
 
 // Android TV APK download (MovieFlix TV, uk.vikyflix.tv)
-app.get(['/download/tv', '/movieflixtv.apk'], (req, res) => {
-  const candidates = [
-    path.join(__dirname, '..', 'MovieFlixTV.apk'),
-    path.join(__dirname, 'MovieFlixTV.apk'),
-    path.join(__dirname, 'MovieFlixTv.apk')
-  ];
-  const tvPath = candidates.find(p => fs.existsSync(p));
-  if (tvPath) {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    return res.download(tvPath, 'MovieFlixTV.apk');
-  }
-  return res.status(404).send('MovieFlix TV APK not found on server');
-});
+app.get(['/download/tv', '/movieflixtv.apk'], (req, res) => (
+  serveApkDownload(req, res, ['MovieFlixTV.apk', 'MovieFlixTv.apk'], 'MovieFlixTV.apk', 'MovieFlix TV APK not found on server')
+));
 
 // Direct download endpoint for LG webOS Smart TV package (.ipk)
 app.get(['/download/lg', '/download/webos', '/vikyflix.ipk'], (req, res) => {
