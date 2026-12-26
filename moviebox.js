@@ -105,11 +105,16 @@ async function persistCatalogAsync(options = {}) {
 const AUDIO_LANGS = {
   english: 'English', hindi: 'Hindi', tamil: 'Tamil', telugu: 'Telugu',
   malayalam: 'Malayalam', kannada: 'Kannada', bengali: 'Bengali',
+  gujarati: 'Gujarati', gujurati: 'Gujarati', oriya: 'Oriya', odia: 'Oriya',
+  assamese: 'Assamese', bhojpuri: 'Bhojpuri',
   punjabi: 'Punjabi', marathi: 'Marathi', spanish: 'Spanish',
+  spanishlatam: 'Spanish', latam: 'Spanish', esla: 'Spanish',
+  ptbr: 'Portuguese', malaysia: 'Malay', malay: 'Malay',
   french: 'French', german: 'German', japanese: 'Japanese',
   korean: 'Korean', mandarin: 'Mandarin', chinese: 'Chinese',
   cantonese: 'Cantonese', russian: 'Russian', arabic: 'Arabic',
   portuguese: 'Portuguese', italian: 'Italian', turkish: 'Turkish',
+  ukrainian: 'Ukrainian', kurdish: 'Kurdish', persian: 'Persian', farsi: 'Persian',
   thai: 'Thai', indonesian: 'Indonesian', vietnamese: 'Vietnamese',
   filipino: 'Filipino', tagalog: 'Filipino', urdu: 'Urdu', dutch: 'Dutch',
   polish: 'Polish', original: 'Original', dual: 'Dual Audio',
@@ -121,14 +126,15 @@ const AUDIO_LANGS = {
   'en français': 'French', 'en francais': 'French', vf: 'French', vostfr: 'French',
   'español': 'Spanish', espanol: 'Spanish', latino: 'Spanish',
   deutsch: 'German', italiano: 'Italian', 'português': 'Portuguese',
-  portugues: 'Portuguese', 'русский': 'Russian', 'türkçe': 'Turkish', turkce: 'Turkish'
+  portugues: 'Portuguese', 'русский': 'Russian', 'türkçe': 'Turkish', turkce: 'Turkish',
+  'ترجمة عربية': 'Arabic', 'مدبلج للعربية': 'Arabic'
 };
 
 // Declared before the boot-time merge runs: normalizeDubKey() is called while
 // the cache loads (top of this module), so late const declarations would throw
 // a temporal-dead-zone error before the server can listen.
-const QUALITY_RE = /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed)$/i;
-const EDITION_TAG_RE = /^(version\s+fran[çc]aise|en\s+fran[çc]ais|vf|vostfr|vf\s*\/\s*vostfr|espa[nñ]ol|latino|deutsch|italiano|portugu[êe]s|original\s+audio|original|multi\s*audio)$/i;
+const QUALITY_RE = /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed|dub|sub|subbed)$/i;
+const EDITION_TAG_RE = /^(version\s+fran[çc]aise|version\s+originale|en\s+fran[çc]ais|vf|vostfr|vf\s*\/\s*vostfr|espa[nñ]ol|latino|spanishlatam|esla|ptbr|deutsch|italiano|portugu[êe]s|original\s+audio|original|multi\s*audio|(?:thai|english|hindi|tamil|telugu|spanish|french|international)\s+version|[\u0600-\u06FF\s]{2,})$/i;
 
 // The detail API's dubs[] entries carry ISO codes ('en', 'ta', 'ptbr'…).
 // lanName for the original edition is just "Original Audio", so the code is
@@ -144,7 +150,7 @@ const DUB_CODE_LANGS = {
   ur: 'Urdu', fa: 'Persian', nl: 'Dutch', pl: 'Polish'
 };
 
-const TRAILING_LANG_RE = /\b(english|hindi|tamil|telugu|malayalam|kannada|bengali|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|french|german|italian|turkish|russian|arabic|portuguese|filipino|tagalog|indonesian|vietnamese|thai|urdu|dutch|polish)\b\s*$/i;
+const TRAILING_LANG_RE = /\b(english|hindi|tamil|telugu|malayalam|kannada|bengali|gujarati|gujurati|oriya|odia|assamese|bhojpuri|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|spanishlatam|french|german|italian|turkish|russian|arabic|portuguese|ukrainian|kurdish|filipino|tagalog|indonesian|vietnamese|thai|malay|malaysia|persian|farsi|urdu|dutch|polish)\b\s*$/i;
 
 // Filipino/Tagalog title scoring: STRONG markers are distinctively Tagalog
 // (one hit decides); WEAK markers are common function words that need two or
@@ -735,7 +741,8 @@ function editionLanguageFromTitle(title) {
   const t = String(title || '');
   const m = t.match(/\[([^\]]+)\]/);
   if (!m) return 'Original';
-  return AUDIO_LANGS[m[1].trim().toLowerCase()] || m[1].trim();
+  const raw = m[1].trim().toLowerCase().replace(/\s+(?:dub(?:bed)?|sub(?:bed)?|cam(?:rip)?|hd|ts|version|audio)$/i, '');
+  return AUDIO_LANGS[raw] || AUDIO_LANGS[m[1].trim().toLowerCase()] || m[1].trim();
 }
 
 /** Title+type only — used to catch year-less scraped rows that duplicate
@@ -1503,7 +1510,11 @@ function isAnime(m) {
 
 function parseAudioLabel(title) {
   const m = String(title).match(/[[(]([^\])]+)[\])]/);
-  if (m) return AUDIO_LANGS[m[1].trim().toLowerCase()] || null;
+  if (m) {
+    const raw = m[1].trim().toLowerCase();
+    const base = raw.replace(/\s+(?:dub(?:bed)?|sub(?:bed)?|cam(?:rip)?|hd|ts|version|audio)$/i, '');
+    return AUDIO_LANGS[raw] || AUDIO_LANGS[base] || null;
+  }
   const tail = TRAILING_LANG_RE.exec(String(title));
   if (tail) return AUDIO_LANGS[tail[1].toLowerCase()] || null;
   return null;
@@ -1514,15 +1525,16 @@ function normalizeDubKey(title) {
   // Drop only bracketed LANGUAGE, EDITION or QUALITY tags; keep subtitles,
   // years and other distinguishing text so different films/sequels don't
   // collapse. "[Version française]" is an edition of the same film, not a
-  // different title.
-  t = t.replace(/[[(]([^\]\)]{1,32})[\])]/g, (full, inner) => {
+  // different title; combined tags like "[Hindi CAM]" / "[Arabic sub]" /
+  // "[Gujarati]" / "[SpanishLatam]" also collapse with the host row.
+  t = t.replace(/[[(]([^\]\)]{1,36})[\])]/g, (full, inner) => {
     const w = String(inner).trim();
-    const isLang = /^(english|hindi|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|french|german|italian|turkish|russian|arabic|portuguese|filipino|tagalog|indonesian|vietnamese|thai|urdu|dutch|polish|original|dual|dual audio)$/i.test(w);
+    const isLang = /^(english|hindi|tamil|telugu|malayalam|kannada|bengali|bangla|gujarati|gujurati|oriya|odia|assamese|bhojpuri|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|spanishlatam|latam|esla|ptbr|french|german|italian|turkish|russian|arabic|portuguese|ukrainian|kurdish|filipino|tagalog|indonesian|vietnamese|thai|malay|malaysia|persian|farsi|urdu|dutch|polish|original|dual|dual audio)(?:\s+(?:dub(?:bed)?|sub(?:bed)?|cam(?:rip)?|hd|ts|version|audio))?$/i.test(w);
     if (isLang || EDITION_TAG_RE.test(w) || QUALITY_RE.test(w) || /^(full movie|full episode|full episodes|full series|complete series|movie|web series|tv series)$/i.test(w)) return ' ';
     return full;
   });
   // Trailing language word (no brackets).
-  t = t.replace(/\s*[-–]?\s*\b(english|hindi|tamil|telugu|malayalam|kannada|bengali|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|french|german|italian|turkish|russian|arabic|portuguese|filipino|tagalog|indonesian|vietnamese|thai|urdu|dutch|polish)\s*(dubbed)?\s*$/i, '');
+  t = t.replace(/\s*[-–]?\s*\b(english|hindi|tamil|telugu|malayalam|kannada|bengali|gujarati|gujurati|oriya|odia|assamese|bhojpuri|punjabi|marathi|japanese|korean|mandarin|chinese|cantonese|spanish|spanishlatam|french|german|italian|turkish|russian|arabic|portuguese|ukrainian|kurdish|filipino|tagalog|indonesian|vietnamese|thai|malay|malaysia|persian|farsi|urdu|dutch|polish)\s*(dubbed|dub|subbed|sub)?\s*$/i, '');
   t = t.replace(/\s*[-–]?\s*version\s+fran[çc]aise\s*$/i, '');
   return t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }

@@ -374,16 +374,16 @@ app.get('/api/app/version', async (req, res) => {
   }
   const apk = apkPath ? await describeApk(apkPath) : null;
   res.json({
-    versionCode: 137,
-    versionName: '2.14.10',
+    versionCode: 138,
+    versionName: '2.14.11',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.10 — Fixed critical playback bug where MovieBox played a legacy discontinued notice video instead of movies on mobile, TV, and web. Added the new required x-fetch-thief anti-scraper header (with raw Latin-1 0xA0 byte) and decoy-stream rejection in both server/moviebox.js and Android LocalStreamServer.java.'
-      : 'MovieFlix 2.14.10 — Fixed critical playback bug where MovieBox played a legacy discontinued notice video instead of movies on mobile, TV, and web. Added the new required x-fetch-thief anti-scraper header (with raw Latin-1 0xA0 byte) and decoy-stream rejection in both server/moviebox.js and Android LocalStreamServer.java.'
+      ? 'MovieFlix TV 2.14.11 — Deduplicated movies and series across shelves, grids, and search; redesigned TV Movie and Series Details in Midnight Sapphire and Glacier Ice-Cyan with instant cached posters and zero audio-pill clutter before playback.'
+      : 'MovieFlix 2.14.11 — Deduplicated movies and series across shelves, grids, and search; redesigned TV Movie and Series Details in Midnight Sapphire and Glacier Ice-Cyan with instant cached posters and zero audio-pill clutter before playback.'
   });
 });
 
