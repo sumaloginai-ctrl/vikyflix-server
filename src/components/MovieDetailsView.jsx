@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { dedupeSectionItems } from '../onlineLibrary';
+import { dedupeSectionItems, isFutureDatedItem } from '../onlineLibrary';
 import Poster from './Poster';
 import '../styles/details.css';
 
@@ -70,9 +70,17 @@ export default function MovieDetailsView({
     const currentGenre = genres[0] || '';
     const currentId = movie.id;
     return dedupeSectionItems(
-      allMovies.filter((m) => m.id !== currentId && (
-        (m._genres && m._genres.includes(currentGenre)) ||
-        (m.metadata?.genres && m.metadata.genres.includes(currentGenre))
+      allMovies.filter((m) => (
+        m &&
+        m.id !== currentId &&
+        Boolean(getMediaPoster(m)) &&
+        !m.posterDead &&
+        !isFutureDatedItem(m) &&
+        (
+          !currentGenre ||
+          (m._genres && m._genres.includes(currentGenre)) ||
+          (m.metadata?.genres && m.metadata.genres.includes(currentGenre))
+        )
       ))
     ).slice(0, 10);
   }, [allMovies, genres, movie?.id]);
@@ -294,6 +302,8 @@ export default function MovieDetailsView({
                         src={recPoster}
                         alt={recClean}
                         ratio="2 / 3"
+                        width={342}
+                        eager
                       />
                       <div className="det-rec-play-pill">
                         <Play size={14} fill="currentColor" style={{ marginLeft: 2 }} />

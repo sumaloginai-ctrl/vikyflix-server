@@ -3,7 +3,7 @@ import { ArrowLeft, Play, Plus, Check, Star, Clock } from 'lucide-react';
 import Poster from '../components/Poster';
 import { API_BASE } from '../config';
 import { formatCleanTitle, getMediaBackdrop, getMediaPoster } from '../utils/mediaUtils';
-import { dedupeSectionItems } from '../onlineLibrary';
+import { dedupeSectionItems, isFutureDatedItem } from '../onlineLibrary';
 import {
   getCardMetaLine,
   getItemGenres,
@@ -116,7 +116,15 @@ export default function TvDetailsView({
     if (!item || !allItems.length) return [];
     const g0 = getItemGenres(item)[0] || '';
     return dedupeSectionItems(
-      allItems.filter((m) => m && m.id !== item.id && isItemSeries(m) === isSeries && (!g0 || getItemGenres(m).indexOf(g0) >= 0))
+      allItems.filter((m) => (
+        m &&
+        m.id !== item.id &&
+        isItemSeries(m) === isSeries &&
+        Boolean(getMediaPoster(m)) &&
+        !m.posterDead &&
+        !isFutureDatedItem(m) &&
+        (!g0 || getItemGenres(m).indexOf(g0) >= 0)
+      ))
     ).slice(0, 12);
   }, [item, allItems, isSeries]);
 
@@ -390,14 +398,14 @@ export default function TvDetailsView({
           <div className="tvx-rail-track" style={{ paddingLeft: 4, paddingRight: 4 }}>
             {recommendations.map((rec, rIdx) => (
               <button
-                key={(rec.id || '') + ':' + rIdx}
+                key={rec.id || rec.subjectId || rec.title || rIdx}
                 ref={(el) => { refs.current['recs:' + rIdx] = el; }}
                 type="button"
                 className={'tvx-card' + (zone === 'recs' && idx === rIdx ? ' is-tv-focus' : '')}
                 onClick={() => onSelectItem && onSelectItem(rec)}
               >
                 <div className="tvx-card-media">
-                  <Poster item={rec} src={getMediaPoster(rec)} alt={formatCleanTitle(rec.title)} ratio="2 / 3" width={342} className="tvx-card-poster" />
+                  <Poster item={rec} src={getMediaPoster(rec)} alt={formatCleanTitle(rec.title)} ratio="2 / 3" width={342} eager className="tvx-card-poster" />
                 </div>
                 <div className="tvx-card-info">
                   <p className="tvx-card-title">{formatCleanTitle(rec.title)}</p>

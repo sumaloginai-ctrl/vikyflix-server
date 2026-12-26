@@ -19,7 +19,7 @@ import {
 
 import { API_BASE } from '../config';
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { dedupeSectionItems } from '../onlineLibrary';
+import { dedupeSectionItems, isFutureDatedItem } from '../onlineLibrary';
 import Poster from './Poster';
 import '../styles/details.css';
 
@@ -213,6 +213,7 @@ export default function SeriesDetailsView({
     const withArt = [];
     for (const show of pool) {
       if (!show || !show.title) continue;
+      if (!getMediaPoster(show) || show.posterDead || isFutureDatedItem(show)) continue;
       const key = show.id || show.subjectId || show.title;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -620,6 +621,8 @@ export default function SeriesDetailsView({
                         src={showPoster}
                         alt={formatCleanTitle(show.title)}
                         ratio="2 / 3"
+                        width={342}
+                        eager
                       />
                       <div className="det-rec-play-pill">
                         <Play size={14} fill="currentColor" style={{ marginLeft: 2 }} />
