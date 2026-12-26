@@ -4,6 +4,7 @@ import Poster from '../components/Poster';
 import { API_BASE } from '../config';
 import { formatCleanTitle, getMediaPoster } from '../utils/mediaUtils';
 import { getCardMetaLine, getItemRating, isItemSeries, focusEl } from './tvKeys';
+import { dedupeSectionItems } from '../onlineLibrary';
 
 const KBD_ROWS = [
   ['A', 'B', 'C', 'D', 'E', 'F'],
@@ -129,7 +130,7 @@ export default function TvSearchView({
       scored.push({ item, score: score + Math.min(r, 10) });
     }
     scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 36).map((x) => x.item);
+    return dedupeSectionItems(scored.map((x) => x.item)).slice(0, 36);
   }, [debounced, index, remoteResults]);
 
   useEffect(() => {
@@ -246,7 +247,7 @@ export default function TvSearchView({
     <div className="tvx-search">
       <div className="tvx-search-left">
         <div className="tvx-search-query" aria-live="polite">
-          <Search size={22} aria-hidden="true" style={{ color: '#e8c882', flexShrink: 0 }} />
+          <Search size={22} aria-hidden="true" style={{ color: 'var(--tvx-accent, #7dd3fc)', flexShrink: 0 }} />
           {query ? (
             <span>{query}</span>
           ) : (

@@ -13,7 +13,7 @@ import { useBackHandler } from '../backNav';
 import ShelfRow from './ShelfRow';
 import Poster from './Poster';
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isNewReleaseItem, pickPrimaryGenre } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem, pickPrimaryGenre, dedupeSectionItems } from '../onlineLibrary';
 
 const getMediaYear = (s) => {
   if (!s) return 0;
@@ -217,7 +217,7 @@ export default function WebSeriesView({
 
   // Filter and sort series
   const filteredSeries = useMemo(() => {
-    return seriesList
+    const sorted = seriesList
       .filter((show) => {
         if (selectedSection === 'new-series') {
           if (!isNewReleaseItem(show)) return false;
@@ -284,6 +284,7 @@ export default function WebSeriesView({
             return 0;
         }
       });
+    return dedupeSectionItems(sorted);
   }, [seriesList, searchQuery, selectedGenres, selectedLanguages, selectedSection, sortBy]);
 
   // Categorized Shelves for default segmented view (Deduplicated across shelves)
@@ -301,13 +302,13 @@ export default function WebSeriesView({
       const rel = s.releaseDate ? new Date(s.releaseDate).getTime() : 0;
       return !isNaN(rel) && rel > 0 ? rel : getItemRecency(s);
     };
-    const allNew = seriesList
+    const allNew = dedupeSectionItems(seriesList
       .filter(s => (s.poster || s.posterUrl) && !s.posterDead && isNewReleaseItem(s))
       .sort((a, b) => {
         const r = arrivalTs(b) - arrivalTs(a);
         if (r !== 0) return r;
         return (parseFloat(b.metadata?.rating || b.rating || 0)) - (parseFloat(a.metadata?.rating || a.rating || 0));
-      });
+      }));
 
     if (allNew.length > 0) {
       // Only the previewed titles are claimed exclusively — the genre
@@ -335,7 +336,7 @@ export default function WebSeriesView({
       });
 
       if (match.length >= 2) {
-        const sortedMatch = [...match].sort((a, b) => {
+        const sortedMatch = dedupeSectionItems([...match].sort((a, b) => {
           const ya = getMediaYear(a), yb = getMediaYear(b);
           if (ya !== yb) return yb - ya;
           const timeA = getItemRecency(a);
@@ -344,7 +345,7 @@ export default function WebSeriesView({
           const rA = parseFloat(a.metadata?.rating || a.rating || 0);
           const rB = parseFloat(b.metadata?.rating || b.rating || 0);
           return rB - rA;
-        });
+        }));
         const rowItems = sortedMatch.slice(0, 16);
         rowItems.forEach(s => assignedIds.add(s.id));
         list.push({

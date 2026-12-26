@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Play, Plus, Check, Star, Volume2, Clock } from 'lucide-react';
+import { ArrowLeft, Play, Plus, Check, Star, Clock } from 'lucide-react';
 import Poster from '../components/Poster';
 import { API_BASE } from '../config';
 import { formatCleanTitle, getMediaBackdrop, getMediaPoster } from '../utils/mediaUtils';
+import { dedupeSectionItems } from '../onlineLibrary';
 import {
   getCardMetaLine,
   getItemGenres,
@@ -19,7 +20,8 @@ const EP_COLS = 5;
 /**
  * TvDetailsView — Dedicated full-bleed 10-foot details screen for Movies & Series.
  * Focus ALWAYS lands straight on Play (Play S1:E1 for series) on open.
- * Deterministic row navigation: actions <-> audio <-> seasons <-> episodes <-> recs.
+ * Clean Midnight Sapphire cinema stage: instant poster reuse, no audio pill clutter
+ * (audio selection happens directly inside the Video Player during playback).
  */
 export default function TvDetailsView({
   item,
@@ -38,12 +40,10 @@ export default function TvDetailsView({
   );
   const subjectId = item ? item.subjectId : null;
 
-  const [selectedAudioIdx, setSelectedAudioIdx] = useState(0);
   const [onlineSeasons, setOnlineSeasons] = useState(null);
   const [selectedSeasonNum, setSelectedSeasonNum] = useState(1);
 
   useEffect(() => {
-    setSelectedAudioIdx(0);
     setOnlineSeasons(null);
     setSelectedSeasonNum(
       (item && Array.isArray(item.seasons) && item.seasons[0] && item.seasons[0].seasonNumber) || 1
@@ -103,16 +103,6 @@ export default function TvDetailsView({
     return () => { dead = true; };
   }, [isSeries, isOnline, subjectId, item && item.detailPath]);
 
-  const audioVersions = useMemo(() => {
-    if (!item) return [];
-    if (Array.isArray(item.audioVersions) && item.audioVersions.length > 0) return item.audioVersions;
-    const fromCat = Array.isArray(item._languages) ? item._languages : [];
-    if (fromCat.length > 0) {
-      return fromCat.map((lang, idx) => ({ language: lang, subjectId: item.id || idx }));
-    }
-    return [];
-  }, [item]);
-
   const seasons = useMemo(() => {
     if (!isSeries) return [];
     const list = isOnline ? onlineSeasons : (item && item.seasons);
@@ -125,19 +115,18 @@ export default function TvDetailsView({
   const recommendations = useMemo(() => {
     if (!item || !allItems.length) return [];
     const g0 = getItemGenres(item)[0] || '';
-    return allItems
-      .filter((m) => m && m.id !== item.id && isItemSeries(m) === isSeries && (!g0 || getItemGenres(m).indexOf(g0) >= 0))
-      .slice(0, 12);
+    return dedupeSectionItems(
+      allItems.filter((m) => m && m.id !== item.id && isItemSeries(m) === isSeries && (!g0 || getItemGenres(m).indexOf(g0) >= 0))
+    ).slice(0, 12);
   }, [item, allItems, isSeries]);
 
   const zones = useMemo(() => {
     const z = ['actions'];
-    if (audioVersions.length > 1) z.push('audio');
     if (isSeries && seasons.length > 1) z.push('seasons');
     if (isSeries && episodes.length > 0) z.push('episodes');
     if (recommendations.length > 0) z.push('recs');
     return z;
-  }, [audioVersions.length, isSeries, seasons.length, episodes.length, recommendations.length]);
+  }, [isSeries, seasons.length, episodes.length, recommendations.length]);
 
   const [zone, setZone] = useState('actions');
   const [idx, setIdx] = useState(0); // 0 = Play, 1 = Add to List, 2 = Back (in 'actions')
@@ -162,27 +151,15 @@ export default function TvDetailsView({
 
   const triggerPlay = (ep) => {
     if (!item) return;
-    const rowSubjectId = String(item.subjectId || String(item.id || '').replace(/^mb_/, ''));
-    const chosen = audioVersions[selectedAudioIdx];
-    const chosenId = chosen ? String(chosen.subjectId || '') : '';
-    const isOtherEdition = Boolean(chosenId && chosenId !== rowSubjectId && chosenId !== String(item.id || ''));
-    const payload = isOtherEdition
-      ? Object.assign({}, item, {
-          preferredAudioSubjectId: chosenId,
-          audioLanguage: chosen.language,
-          detailPath: chosen.detailPath || item.detailPath
-        })
-      : item;
-
     if (isSeries) {
       const targetEp = ep || episodes[0] || null;
       if (targetEp && onPlayEpisode) {
-        onPlayEpisode(targetEp, payload);
+        onPlayEpisode(targetEp, item);
       } else if (onPlayMovie) {
-        onPlayMovie(payload);
+        onPlayMovie(item);
       }
     } else if (onPlayMovie) {
-      onPlayMovie(payload);
+      onPlayMovie(item);
     }
   };
 
@@ -196,7 +173,6 @@ export default function TvDetailsView({
       const zPos = zones.indexOf(zone);
       const countFor = (z) => {
         if (z === 'actions') return 3; // Play, Add to List, Back
-        if (z === 'audio') return audioVersions.length;
         if (z === 'seasons') return seasons.length;
         if (z === 'episodes') return episodes.length;
         if (z === 'recs') return recommendations.length;
@@ -242,8 +218,6 @@ export default function TvDetailsView({
           if (idx === 0) triggerPlay(null);
           else if (idx === 1 && onToggleWatchlist) onToggleWatchlist(item);
           else if (idx === 2) onBack();
-        } else if (zone === 'audio') {
-          setSelectedAudioIdx(idx);
         } else if (zone === 'seasons' && seasons[idx]) {
           setSelectedSeasonNum(seasons[idx].seasonNumber);
         } else if (zone === 'recs' && recommendations[idx] && onSelectItem) {
@@ -254,7 +228,7 @@ export default function TvDetailsView({
       return false;
     };
     return registerKeyHandler(handler);
-  }, [registerKeyHandler, zones, zone, idx, audioVersions, seasons, episodes, recommendations, item, onBack, onToggleWatchlist, onSelectItem, triggerPlay]);
+  }, [registerKeyHandler, zones, zone, idx, seasons, episodes, recommendations, item, onBack, onToggleWatchlist, onSelectItem, triggerPlay]);
 
   if (!item) return null;
 
@@ -265,7 +239,8 @@ export default function TvDetailsView({
   const runtime = getItemRuntime(item);
   const synopsis = getItemSynopsis(item) || 'Watch in high definition on MovieFlix TV.';
   const poster = getMediaPoster(item);
-  const backdrop = getMediaBackdrop(item) || poster;
+  const hasSeparateBackdrop = Boolean(item.backdropUrl && item.posterUrl && item.backdropUrl !== item.posterUrl);
+  const backdrop = hasSeparateBackdrop ? getMediaBackdrop(item) : poster;
   const playLabel = isSeries && episodes[0]
     ? 'Play S' + (activeSeason ? activeSeason.seasonNumber : 1) + ':E' + episodes[0].episodeNumber
     : 'Play';
@@ -274,25 +249,36 @@ export default function TvDetailsView({
     <div className="tvx-det">
       <section className="tvx-det-hero">
         <div className="tvx-stage-art" aria-hidden="true">
-          <Poster item={item} src={backdrop} alt="" ratio="16 / 9" eager className="tvx-det-backdrop" />
+          <Poster
+            item={item}
+            src={backdrop}
+            placeholderSrc={poster}
+            width={hasSeparateBackdrop ? 0 : 342}
+            hideSkeleton
+            alt=""
+            ratio="16 / 9"
+            eager
+            className="tvx-det-backdrop"
+          />
           <div className="tvx-det-scrim" />
-        </div>
-
-        <div className="tvx-det-top">
-          <span className="tvx-stage-eyebrow">{isSeries ? 'SERIES DETAILS' : 'MOVIE DETAILS'}</span>
         </div>
 
         <div className="tvx-det-body">
           <div className="tvx-det-poster">
-            <Poster item={item} src={poster} alt={title} ratio="2 / 3" width={700} eager />
+            <Poster item={item} src={poster} alt={title} ratio="2 / 3" width={342} eager />
           </div>
 
           <div className="tvx-det-info">
+            <div className="tvx-det-eyebrow">
+              <span>{isSeries ? 'SERIES' : 'FEATURE FILM'}</span>
+              {genres[0] && <span className="tvx-det-eyebrow-sep">{'\u00B7 ' + genres[0].toUpperCase()}</span>}
+            </div>
+
             <h1 className="tvx-det-title">{title}</h1>
 
             <div className="tvx-stage-meta">
               {rating && (
-                <span className="tvx-pill tvx-pill--gold">
+                <span className="tvx-pill tvx-pill--accent">
                   <Star size={12} fill="currentColor" aria-hidden="true" />
                   {rating}
                 </span>
@@ -301,7 +287,7 @@ export default function TvDetailsView({
               {genres.length > 0 && <span>{'\u00B7 ' + genres.join(' / ')}</span>}
               {runtime && !isSeries && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Clock size={13} aria-hidden="true" /> {runtime}
+                  {'\u00B7'} <Clock size={13} aria-hidden="true" /> {runtime}
                 </span>
               )}
               {isSeries && seasons.length > 0 && (
@@ -312,11 +298,11 @@ export default function TvDetailsView({
             <p className="tvx-det-synopsis">{synopsis}</p>
 
             {/* Primary action buttons */}
-            <div className="tvx-det-row">
+            <div className="tvx-det-row tvx-det-actions">
               <button
                 ref={(el) => { refs.current['actions:0'] = el; }}
                 type="button"
-                className={'tvx-btn tvx-btn--primary tvx-focusable' + (zone === 'actions' && idx === 0 ? ' is-tv-focus' : '')}
+                className={'tvx-btn tvx-btn--primary tvx-det-cta tvx-focusable' + (zone === 'actions' && idx === 0 ? ' is-tv-focus' : '')}
                 onClick={() => triggerPlay(null)}
               >
                 <Play size={18} fill="currentColor" aria-hidden="true" />
@@ -326,7 +312,7 @@ export default function TvDetailsView({
               <button
                 ref={(el) => { refs.current['actions:1'] = el; }}
                 type="button"
-                className={'tvx-btn tvx-btn--ghost tvx-focusable' + (zone === 'actions' && idx === 1 ? ' is-tv-focus' : '')}
+                className={'tvx-btn tvx-btn--ghost tvx-det-cta tvx-focusable' + (zone === 'actions' && idx === 1 ? ' is-tv-focus' : '')}
                 onClick={() => onToggleWatchlist && onToggleWatchlist(item)}
               >
                 {isWatchlist ? <Check size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
@@ -336,37 +322,13 @@ export default function TvDetailsView({
               <button
                 ref={(el) => { refs.current['actions:2'] = el; }}
                 type="button"
-                className={'tvx-btn tvx-btn--ghost tvx-focusable' + (zone === 'actions' && idx === 2 ? ' is-tv-focus' : '')}
+                className={'tvx-btn tvx-btn--quiet tvx-det-cta tvx-focusable' + (zone === 'actions' && idx === 2 ? ' is-tv-focus' : '')}
                 onClick={onBack}
               >
                 <ArrowLeft size={18} aria-hidden="true" />
                 <span>Back</span>
               </button>
             </div>
-
-            {/* Audio Editions */}
-            {audioVersions.length > 1 && (
-              <div className="tvx-det-row" style={{ marginTop: 8 }}>
-                <span className="tvx-det-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Volume2 size={14} aria-hidden="true" /> AUDIO
-                </span>
-                {audioVersions.map((ver, aIdx) => (
-                  <button
-                    key={(ver.subjectId || aIdx) + ':' + aIdx}
-                    ref={(el) => { refs.current['audio:' + aIdx] = el; }}
-                    type="button"
-                    className={
-                      'tvx-btn tvx-btn--sm tvx-btn--chip tvx-focusable' +
-                      (selectedAudioIdx === aIdx ? ' is-selected' : '') +
-                      (zone === 'audio' && idx === aIdx ? ' is-tv-focus' : '')
-                    }
-                    onClick={() => setSelectedAudioIdx(aIdx)}
-                  >
-                    {ver.language || ('Edition ' + (aIdx + 1))}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       </section>

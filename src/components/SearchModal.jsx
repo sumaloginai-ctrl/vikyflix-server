@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Search, X, Film, Tv, Play, Star, Clock, CornerDownLeft } from 'lucide-react';
 import { formatCleanTitle } from '../utils/mediaUtils';
+import { dedupeSectionItems } from '../onlineLibrary';
 import Poster from './Poster';
 
 import '../styles/search.css';
@@ -186,7 +187,7 @@ export default function SearchModal({
     }
 
     scored.sort((a, b) => (b.score - a.score) || (b.year - a.year));
-    return scored.slice(0, 40).map(x => ({ ...x.entry.item, _mediaType: x.mediaType }));
+    return dedupeSectionItems(scored.map(x => ({ ...x.entry.item, _mediaType: x.mediaType }))).slice(0, 40);
   }, [debouncedQuery, movieIndex, seriesIndex]);
 
   useEffect(() => {

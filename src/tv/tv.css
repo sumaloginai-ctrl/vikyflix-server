@@ -1,12 +1,12 @@
 /* ============================================================================
-   MOVIEFLIX TV — "Brushed Titanium & Satin Champagne Gold" 10-Foot Architecture
+   MOVIEFLIX TV — "Midnight Sapphire & Glacier Ice" 10-Foot Cinema Architecture
    ----------------------------------------------------------------------------
-   Prestige cinema palette (Apple TV+ × Dolby Vision — zero red, zero neon):
-     - Velvet Smoked-Obsidian Slate canvas (#0b0e13) with soft warm rim light
-     - Architectural Slate ladder (#12161f -> #181d28 -> #202736)
-     - Satin Champagne Gold primary actions (#f0d797 -> #d4ae63 -> #b88e44)
-       with deep obsidian ink (#0b0e13) for 11:1+ WCAG AAA contrast
-     - Unmistakable pure white + Satin Champagne Gold (#e5c174) TV focus halo
+   Aesthetic living-room cinema palette (zero red-black, zero yellow-gold):
+     - Deep Velvet Midnight Sapphire canvas (#060913) with soft aurora wash
+     - Layered Sapphire-Slate elevation (#0c1222 -> #121a2e -> #19243d)
+     - Crisp Glacier Ice-Cyan primary actions (#e0f2fe -> #7dd3fc -> #38bdf8)
+       with abyssal sapphire ink (#040914) for 9.5:1+ WCAG AAA contrast
+     - Unmistakable pure white + Arctic Cyan (#38bdf8) TV focus halo
      - Zero backdrop-filter glass anywhere (silky 60fps on living-room TV chips)
    ========================================================================== */
 
@@ -16,31 +16,31 @@
   --tvx-pad-x: 40px;
   --tvx-pad-y: 28px;
 
-  /* Smoked-slate obsidian ladder */
-  --tvx-canvas: #0b0e13;
-  --tvx-surface: #12161f;
-  --tvx-card: #181d28;
-  --tvx-elevated: #212838;
-  --tvx-hairline: rgba(232, 224, 206, 0.12);
-  --tvx-hairline-strong: rgba(229, 193, 116, 0.34);
+  /* Velvet Midnight Sapphire ladder */
+  --tvx-canvas: #060913;
+  --tvx-surface: #0c1222;
+  --tvx-card: #121a2e;
+  --tvx-elevated: #19243d;
+  --tvx-hairline: rgba(186, 230, 253, 0.13);
+  --tvx-hairline-strong: rgba(125, 211, 252, 0.36);
 
   /* Ink */
-  --tvx-ink: #f4f6fa;
-  --tvx-muted: #bfc7d6;
-  --tvx-dim: #929cad;
+  --tvx-ink: #f8fafc;
+  --tvx-muted: #b6c4db;
+  --tvx-dim: #8899b5;
 
-  /* Prestige Champagne Gold & Brushed Titanium accent family */
-  --tvx-gold: #e8c882;
-  --tvx-gold-bright: #f5dfab;
-  --tvx-gold-deep: #b88f46;
-  --tvx-accent-grad: linear-gradient(135deg, #f3dca0 0%, #d9b468 54%, #b58c42 100%);
-  --tvx-bar-grad: linear-gradient(90deg, #b88f46 0%, #e8c882 55%, #f8e7bc 100%);
-  --tvx-accent-ink: #0b0e13;
+  /* Glacier Ice-Cyan & Royal Indigo cinema accent family */
+  --tvx-accent: #7dd3fc;
+  --tvx-accent-bright: #bae6fd;
+  --tvx-accent-deep: #0284c7;
+  --tvx-accent-grad: linear-gradient(135deg, #e0f2fe 0%, #7dd3fc 52%, #38bdf8 100%);
+  --tvx-bar-grad: linear-gradient(90deg, #38bdf8 0%, #7dd3fc 52%, #a5b4fc 100%);
+  --tvx-accent-ink: #040914;
 
   /* High-visibility 10-foot focus halo */
   --tvx-ring-white: #ffffff;
-  --tvx-ring-accent: #e5c174;
-  --tvx-ring-glow: rgba(229, 193, 116, 0.38);
+  --tvx-ring-accent: #38bdf8;
+  --tvx-ring-glow: rgba(56, 189, 248, 0.44);
 }
 
 /* Global reset scoped to the dedicated TV shell */
@@ -60,9 +60,9 @@ html.tv-app-shell body {
   min-height: 100vh;
   width: 100%;
   background:
-    radial-gradient(60% 42% at 50% -6%, rgba(212, 174, 99, 0.10) 0%, transparent 62%),
-    radial-gradient(50% 40% at 88% 4%, rgba(148, 163, 184, 0.08) 0%, transparent 60%),
-    radial-gradient(48% 36% at 14% 96%, rgba(184, 143, 70, 0.06) 0%, transparent 64%),
+    radial-gradient(62% 44% at 54% -6%, rgba(56, 189, 248, 0.12) 0%, transparent 62%),
+    radial-gradient(48% 38% at 90% 6%, rgba(99, 102, 241, 0.11) 0%, transparent 60%),
+    radial-gradient(46% 36% at 14% 96%, rgba(14, 165, 233, 0.08) 0%, transparent 64%),
     var(--tvx-canvas);
   color: var(--tvx-ink);
   font-family: 'Inter', 'Sora', 'Segoe UI', Roboto, system-ui, sans-serif;
@@ -96,7 +96,7 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
   flex-shrink: 0;
   border-radius: 10px;
   object-fit: cover;
-  border: 1px solid rgba(232, 200, 130, 0.28);
+  border: 1px solid rgba(125, 211, 252, 0.28);
 }
 
 .tvx-logo-lockup {
@@ -127,9 +127,9 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
   font-size: 0.58rem;
   font-weight: 800;
   letter-spacing: 0.14em;
-  color: var(--tvx-gold-bright);
-  background: rgba(212, 174, 99, 0.14);
-  border: 1px solid rgba(229, 193, 116, 0.42);
+  color: var(--tvx-accent-bright);
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(125, 211, 252, 0.42);
 }
 
 /* ==================== LEFT EXPANDABLE NAVIGATION RAIL ==================== */
@@ -140,8 +140,8 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
   left: 0;
   bottom: 0;
   width: var(--tvx-rail-w);
-  background: linear-gradient(180deg, #10141c 0%, #0b0e14 60%, #090b10 100%);
-  border-right: 1px solid rgba(232, 224, 206, 0.09);
+  background: linear-gradient(180deg, #0b1121 0%, #070b17 60%, #050812 100%);
+  border-right: 1px solid rgba(186, 230, 253, 0.10);
   display: flex;
   flex-direction: column;
   padding: 24px 12px;
@@ -153,8 +153,8 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
 
 .tvx-rail.is-open {
   width: var(--tvx-rail-open-w);
-  box-shadow: 20px 0 54px rgba(0, 0, 0, 0.85);
-  border-right-color: rgba(229, 193, 116, 0.24);
+  box-shadow: 20px 0 54px rgba(2, 6, 18, 0.9);
+  border-right-color: rgba(125, 211, 252, 0.28);
 }
 
 .tvx-rail-brand {
@@ -163,7 +163,7 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
   gap: 12px;
   padding: 4px 7px 20px;
   margin-bottom: 4px;
-  border-bottom: 1px solid rgba(232, 224, 206, 0.1);
+  border-bottom: 1px solid rgba(186, 230, 253, 0.12);
   white-space: nowrap;
 }
 
@@ -175,7 +175,7 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
   font-weight: 800;
   font-size: 0.96rem;
   letter-spacing: 0.12em;
-  color: #f4f6fa;
+  color: #f8fafc;
   opacity: 0;
   transition: opacity 140ms ease;
 }
@@ -187,9 +187,9 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
   font-size: 0.58rem;
   font-weight: 800;
   letter-spacing: 0.14em;
-  color: var(--tvx-gold-bright);
-  background: rgba(212, 174, 99, 0.14);
-  border: 1px solid rgba(229, 193, 116, 0.42);
+  color: var(--tvx-accent-bright);
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(125, 211, 252, 0.42);
 }
 
 .tvx-rail.is-open .tvx-rail-wordmark {
@@ -213,7 +213,7 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
   border: none;
   border-radius: 12px;
   background: transparent;
-  color: #a4aec0;
+  color: #a6b7d0;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -228,7 +228,7 @@ html.tv-app-shell .tvx-focusable.is-tv-focus,
 
 .tvx-rail-btn.is-active {
   color: #ffffff;
-  background: linear-gradient(90deg, rgba(229, 193, 116, 0.16) 0%, rgba(229, 193, 116, 0.04) 100%);
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.18) 0%, rgba(99, 102, 241, 0.06) 100%);
 }
 
 .tvx-rail-btn.is-active::before {
@@ -275,17 +275,17 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   display: none;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(229, 193, 116, 0.18);
-  border: 1px solid rgba(229, 193, 116, 0.36);
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(125, 211, 252, 0.4);
   font-size: 0.72rem;
   font-weight: 800;
-  color: var(--tvx-gold-bright);
+  color: var(--tvx-accent-bright);
 }
 
 .tvx-rail-btn:focus .tvx-rail-badge,
 .tvx-rail-btn.is-tv-focus .tvx-rail-badge {
-  background: rgba(11, 14, 19, 0.18);
-  border-color: rgba(11, 14, 19, 0.25);
+  background: rgba(4, 9, 20, 0.18);
+  border-color: rgba(4, 9, 20, 0.28);
   color: var(--tvx-accent-ink);
 }
 
@@ -325,9 +325,9 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   gap: 8px;
   padding: 8px 16px;
   border-radius: 999px;
-  background: #1a202c;
-  border: 1px solid rgba(229, 193, 116, 0.34);
-  color: #f4f6fa;
+  background: #10182b;
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  color: #f8fafc;
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -357,6 +357,14 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   position: absolute;
   inset: 0;
   overflow: hidden;
+  background:
+    radial-gradient(64% 58% at 72% 28%, rgba(56, 189, 248, 0.16) 0%, transparent 66%),
+    radial-gradient(50% 44% at 24% 18%, rgba(99, 102, 241, 0.14) 0%, transparent 68%),
+    var(--tvx-canvas);
+}
+
+.tvx-stage-art .vf-poster {
+  background: transparent !important;
 }
 
 .tvx-stage-backdrop {
@@ -380,11 +388,11 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   inset: 0;
   background: linear-gradient(
     90deg,
-    #0b0e13 0%,
-    #0b0e13 30%,
-    rgba(11, 14, 19, 0.84) 52%,
-    rgba(11, 14, 19, 0.24) 78%,
-    rgba(11, 14, 19, 0.08) 100%
+    #060913 0%,
+    #060913 30%,
+    rgba(6, 9, 19, 0.86) 52%,
+    rgba(6, 9, 19, 0.28) 78%,
+    rgba(6, 9, 19, 0.08) 100%
   );
 }
 
@@ -393,10 +401,10 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   inset: 0;
   background: linear-gradient(
     180deg,
-    rgba(11, 14, 19, 0.2) 0%,
-    rgba(11, 14, 19, 0.06) 45%,
-    rgba(11, 14, 19, 0.8) 82%,
-    #0b0e13 100%
+    rgba(6, 9, 19, 0.22) 0%,
+    rgba(6, 9, 19, 0.06) 45%,
+    rgba(6, 9, 19, 0.82) 82%,
+    #060913 100%
   );
 }
 
@@ -420,7 +428,7 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   font-weight: 800;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--tvx-gold);
+  color: var(--tvx-accent);
 }
 
 .tvx-stage-title {
@@ -452,19 +460,20 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   align-items: center;
   gap: 5px;
   padding: 3px 10px;
-  border-radius: 6px;
-  background: rgba(244, 246, 250, 0.1);
-  border: 1px solid rgba(232, 224, 206, 0.18);
+  border-radius: 999px;
+  background: rgba(186, 230, 253, 0.10);
+  border: 1px solid rgba(186, 230, 253, 0.20);
   font-size: 0.76rem;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #f4f6fa;
+  color: #f8fafc;
 }
 
+.tvx-pill--accent,
 .tvx-pill--gold {
-  background: rgba(229, 193, 116, 0.14);
-  border-color: rgba(229, 193, 116, 0.42);
-  color: var(--tvx-gold-bright);
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(125, 211, 252, 0.44);
+  color: var(--tvx-accent-bright);
 }
 
 .tvx-stage-synopsis {
@@ -489,10 +498,10 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
 .tvx-btn {
   min-height: 44px;
   padding: 0 22px;
-  border-radius: 10px;
-  border: 1px solid rgba(232, 224, 206, 0.2);
-  background: #1b212e;
-  color: #f4f6fa;
+  border-radius: 999px;
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  background: #141e36;
+  color: #f8fafc;
   font-family: inherit;
   font-size: 0.96rem;
   font-weight: 700;
@@ -506,14 +515,20 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
 
 .tvx-btn--primary {
   background: var(--tvx-accent-grad);
-  border-color: rgba(245, 223, 171, 0.5);
+  border-color: rgba(224, 242, 254, 0.56);
   color: var(--tvx-accent-ink);
 }
 
 .tvx-btn--ghost {
-  background: #1a202c;
-  border-color: rgba(232, 224, 206, 0.24);
-  color: #f4f6fa;
+  background: #141e36;
+  border-color: rgba(186, 230, 253, 0.24);
+  color: #f8fafc;
+}
+
+.tvx-btn--quiet {
+  background: #0d1426;
+  border-color: rgba(186, 230, 253, 0.16);
+  color: var(--tvx-muted);
 }
 
 .tvx-btn--sm {
@@ -525,7 +540,7 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
 
 .tvx-btn--chip.is-selected {
   background: var(--tvx-accent-grad);
-  border-color: rgba(245, 223, 171, 0.55);
+  border-color: rgba(224, 242, 254, 0.58);
   color: var(--tvx-accent-ink);
 }
 
@@ -574,7 +589,7 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--tvx-gold);
+  color: var(--tvx-accent);
 }
 
 .tvx-rail-track {
@@ -636,9 +651,9 @@ html.tv-app-shell .tvx-rail-btn.is-tv-focus,
   right: 8px;
   padding: 3px 7px;
   border-radius: 6px;
-  background: rgba(11, 14, 19, 0.92);
-  border: 1px solid rgba(229, 193, 116, 0.32);
-  color: var(--tvx-gold-bright);
+  background: rgba(6, 9, 19, 0.92);
+  border: 1px solid rgba(125, 211, 252, 0.36);
+  color: var(--tvx-accent-bright);
   font-size: 0.72rem;
   font-weight: 800;
   display: inline-flex;
@@ -728,7 +743,7 @@ html.tv-app-shell .tvx-card.is-tv-focus .tvx-card-media,
 
 .tvx-card:focus .tvx-card-title,
 .tvx-card.is-tv-focus .tvx-card-title {
-  color: var(--tvx-gold-bright);
+  color: var(--tvx-accent-bright);
 }
 
 /* End-of-shelf "See All" tile */
@@ -737,9 +752,9 @@ html.tv-app-shell .tvx-card.is-tv-focus .tvx-card-media,
   width: clamp(148px, 11.8vw, 168px);
   height: clamp(222px, 17.7vw, 267px);
   border-radius: 12px;
-  background: linear-gradient(160deg, #1b212e 0%, #12161f 100%);
-  border: 1px solid rgba(229, 193, 116, 0.28);
-  color: #f4f6fa;
+  background: linear-gradient(160deg, #131d36 0%, #0b1121 100%);
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  color: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -755,7 +770,7 @@ html.tv-app-shell .tvx-card.is-tv-focus .tvx-card-media,
 
 .tvx-seeall-tile small {
   font-size: 0.8rem;
-  color: var(--tvx-gold);
+  color: var(--tvx-accent);
   font-weight: 600;
 }
 
@@ -890,9 +905,9 @@ html.tv-app-shell .tvx-seeall-tile.is-tv-focus,
   align-items: center;
   padding: 2px 8px;
   border-radius: 5px;
-  background: rgba(229, 193, 116, 0.14);
-  border: 1px solid rgba(229, 193, 116, 0.44);
-  color: var(--tvx-gold-bright);
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(125, 211, 252, 0.44);
+  color: var(--tvx-accent-bright);
   font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.1em;
@@ -973,18 +988,20 @@ html.tv-app-shell .tvx-seeall-tile.is-tv-focus,
 
 .tvx-det-hero {
   position: relative;
-  min-height: 520px;
-  padding: 32px var(--tvx-pad-x) 36px;
+  min-height: 540px;
+  padding: 48px 52px 44px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: center;
   overflow: hidden;
 }
 
 .tvx-det-backdrop {
   position: absolute !important;
-  inset: 0;
-  width: 100% !important;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 68% !important;
   height: 100% !important;
 }
 
@@ -999,34 +1016,28 @@ html.tv-app-shell .tvx-seeall-tile.is-tv-focus,
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, rgba(11, 14, 19, 0.96) 0%, rgba(11, 14, 19, 0.86) 44%, rgba(11, 14, 19, 0.36) 100%),
-    linear-gradient(180deg, rgba(11, 14, 19, 0.56) 0%, rgba(11, 14, 19, 0.25) 45%, #0b0e13 100%);
-}
-
-.tvx-det-top {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+    radial-gradient(56% 68% at 22% 50%, rgba(56, 189, 248, 0.10) 0%, transparent 72%),
+    linear-gradient(90deg, #060913 0%, rgba(6, 9, 19, 0.96) 36%, rgba(6, 9, 19, 0.72) 60%, rgba(6, 9, 19, 0.24) 100%),
+    linear-gradient(180deg, rgba(6, 9, 19, 0.58) 0%, rgba(6, 9, 19, 0.16) 44%, rgba(6, 9, 19, 0.88) 84%, #060913 100%);
 }
 
 .tvx-det-body {
   position: relative;
   z-index: 2;
   display: flex;
-  align-items: flex-end;
-  gap: 36px;
-  margin-top: 28px;
+  align-items: center;
+  gap: 40px;
+  max-width: 1320px;
 }
 
 .tvx-det-poster {
-  flex: 0 0 220px;
-  width: 220px;
-  border-radius: 14px;
+  flex: 0 0 236px;
+  width: 236px;
+  border-radius: 18px;
   overflow: hidden;
-  border: 1px solid rgba(229, 193, 116, 0.28);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(186, 230, 253, 0.24);
+  box-shadow: 0 24px 60px rgba(2, 6, 18, 0.88), 0 0 42px rgba(56, 189, 248, 0.12);
+  background: #0d1426;
 }
 
 html.tv-app-shell .tvx-det-info,
@@ -1035,18 +1046,34 @@ html.tv-app-shell .tvx-det-info,
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-width: 820px;
+  gap: 14px;
+  max-width: 780px;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
   padding: 0 !important;
 }
 
+.tvx-det-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--tvx-accent);
+}
+
+.tvx-det-eyebrow-sep {
+  color: var(--tvx-muted);
+  font-weight: 700;
+}
+
 .tvx-det-title {
   margin: 0;
   font-family: 'Sora', 'Segoe UI', sans-serif;
-  font-size: clamp(2rem, 3.8vw, 3.2rem);
+  font-size: clamp(2.15rem, 3.8vw, 3.35rem);
   font-weight: 800;
   line-height: 1.06;
   letter-spacing: -0.025em;
@@ -1055,10 +1082,10 @@ html.tv-app-shell .tvx-det-info,
 
 .tvx-det-synopsis {
   margin: 0;
-  font-size: 1rem;
-  line-height: 1.55;
-  color: #d2d8e4;
-  max-width: 720px;
+  font-size: 1.02rem;
+  line-height: 1.58;
+  color: #c7d4e8;
+  max-width: 700px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -1073,12 +1100,23 @@ html.tv-app-shell .tvx-det-info,
   margin-top: 4px;
 }
 
+.tvx-det-actions {
+  margin-top: 10px;
+  gap: 14px;
+}
+
+.tvx-det-cta {
+  min-height: 48px;
+  padding: 0 26px;
+  font-size: 0.98rem;
+}
+
 .tvx-det-label {
   font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--tvx-gold);
+  color: var(--tvx-accent);
   margin-right: 4px;
 }
 
@@ -1123,9 +1161,9 @@ html.tv-app-shell .tvx-det-info,
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: rgba(229, 193, 116, 0.16);
-  border: 1px solid rgba(229, 193, 116, 0.42);
-  color: var(--tvx-gold-bright);
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(125, 211, 252, 0.42);
+  color: var(--tvx-accent-bright);
   font-family: 'Sora', 'Segoe UI', sans-serif;
   font-size: 1.15rem;
   font-weight: 800;
@@ -1212,8 +1250,8 @@ html.tv-app-shell .tvx-det-info,
   min-height: 54px;
   border-radius: 10px;
   border: 1px solid var(--tvx-hairline);
-  background: #171c26;
-  color: #f4f6fa;
+  background: #10182a;
+  color: #f8fafc;
   font-family: inherit;
   font-size: 1.05rem;
   font-weight: 700;
@@ -1227,7 +1265,7 @@ html.tv-app-shell .tvx-det-info,
   font-size: 0.9rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  background: #1e2432;
+  background: #172138;
 }
 
 html.tv-app-shell .tvx-key:focus,
@@ -1332,9 +1370,9 @@ html.tv-app-shell .tvx-key.is-tv-focus,
   justify-content: center;
   gap: 20px;
   background:
-    radial-gradient(50% 44% at 50% 42%, rgba(212, 174, 99, 0.12) 0%, transparent 68%),
+    radial-gradient(50% 44% at 50% 42%, rgba(56, 189, 248, 0.14) 0%, transparent 68%),
     var(--tvx-canvas);
-  color: #f4f6fa;
+  color: #f8fafc;
 }
 
 .tvx-splash-word {
@@ -1388,8 +1426,8 @@ html.tv-app-shell .pro-player-root [role="button"]:focus {
 }
 
 html.tv-app-shell .pro-player-root .floating-menu {
-  background: #10141c !important;
-  border-color: rgba(229, 193, 116, 0.28) !important;
+  background: #0c1222 !important;
+  border-color: rgba(125, 211, 252, 0.30) !important;
 }
 
 html.tv-app-shell .pro-player-root .floating-menu .menu-option:focus,

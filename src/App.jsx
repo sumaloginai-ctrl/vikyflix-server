@@ -30,7 +30,7 @@ import AppUpdateModal from './components/AppUpdateModal';
 import CwSyncModal from './components/CwSyncModal';
 import NotificationsPanel from './components/NotificationsPanel';
 import VikyFlixLogo from './components/VikyFlixLogo';
-import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, mapCatalogGenres, scanPolicyKeywords, orderGenresForDisplay, pickPrimaryGenre } from './onlineLibrary';
+import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, normalizedSectionTitle, dedupeSectionItems, mapCatalogGenres, scanPolicyKeywords, orderGenresForDisplay, pickPrimaryGenre } from './onlineLibrary';
 import { reportFailure, getSupportCode } from './telemetry.js';
 import {
   Film,
@@ -170,11 +170,7 @@ function dedupeCatalogItems(items) {
   const groups = new Map();
   let anonymousIndex = 0;
   for (const m of items) {
-    const base = String(cleanCatalogTitle(m?.title || '') || m?.title || '')
-      .normalize('NFKC')
-      .toLocaleLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, ' ')
-      .trim();
+    const base = normalizedSectionTitle(m?.title || '');
     const year = _catalogYear(m);
     // Never group unrelated non-Latin titles that all normalized to an empty
     // ASCII key, or same-titled records whose year is unknown.
@@ -1597,13 +1593,37 @@ function _isExcludedItemImpl(t) {
   // Home shelves draw from the UNIFIED catalog (local + online movies and
   // series) — mirroring the merged library instead of the old local-only pool.
   const unifiedCatalog = useMemo(() => {
-    const combined = [...allCatalogMovies, ...allCatalogSeries];
-    return combined.sort((a, b) => {
+    const combined = [...allCatalogMovies, ...allCatalogSeries].sort((a, b) => {
       const ya = getMediaYear(a);
       const yb = getMediaYear(b);
       if (ya !== yb) return yb - ya;
       return getItemRecency(b) - getItemRecency(a);
     });
+    // Collapse accidental cross-type duplicates of the same work (e.g. a show
+    // uploaded once as subjectType=1 and once as subjectType=2 with identical
+    // title + exact premiere date/country), while preserving distinct movies/series
+    // that happen to share a common title in the same year.
+    const out = [];
+    const byDateKey = new Map();
+    const byCountryKey = new Map();
+    for (let i = 0; i < combined.length; i++) {
+      const item = combined[i];
+      const norm = normalizedSectionTitle(item.title);
+      const year = _catalogYear(item);
+      const rd = item.releaseDate ? String(item.releaseDate).slice(0, 10) : '';
+      const country = String(item.countryName || '').trim().toLowerCase();
+      if (norm && year) {
+        const dk = rd ? `${norm}|${rd}` : '';
+        const ck = country ? `${norm}|${year}|${country}` : '';
+        if ((dk && byDateKey.has(dk)) || (ck && byCountryKey.has(ck))) {
+          continue;
+        }
+        if (dk) byDateKey.set(dk, item);
+        if (ck) byCountryKey.set(ck, item);
+      }
+      out.push(item);
+    }
+    return out;
   }, [allCatalogMovies, allCatalogSeries]);
 
   // Web Push notification click: the service worker opens /?open=<titleId>
@@ -1682,15 +1702,15 @@ function _isExcludedItemImpl(t) {
   // harvested row as "new", so the old isItemNew() gate left shelves showing
   // last year's films while this year's premieres waited a week to appear.
   const buildMixedShelf = useCallback((predicate) => {
-    return unifiedCatalog
+    const filtered = unifiedCatalog
       .filter(m => predicate(m) && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
       .sort((a, b) => {
         const ya = getMediaYear(a);
         const yb = getMediaYear(b);
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
-      })
-      .slice(0, shelfCap(18));
+      });
+    return dedupeSectionItems(filtered).slice(0, shelfCap(18));
   }, [unifiedCatalog, itemHasPoster]);
 
   // The chart leads with what's actually watched on MovieFlix (server's
@@ -1741,9 +1761,11 @@ function _isExcludedItemImpl(t) {
   const heroSpotlightMovies = useMemo(() => {
     if (watchChart && watchChart.sufficient && watchChart.items.length) {
       const byId = new Map(allCatalogMovies.map(m => [String(m.id || m.subjectId || ''), m]));
-      const charted = watchChart.items
-        .map(c => byId.get(String(c.mediaId || '')))
-        .filter(Boolean);
+      const charted = dedupeSectionItems(
+        watchChart.items
+          .map(c => byId.get(String(c.mediaId || '')))
+          .filter(Boolean)
+      );
       if (charted.length >= 3) return charted.slice(0, 5);
     }
     // The spotlight is THE LATEST: the newest premieres of the last 3
@@ -1752,14 +1774,14 @@ function _isExcludedItemImpl(t) {
     const relTs = (m) => m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
     const rating = (m) => parseFloat(m.metadata?.rating || m.rating || 0) || 0;
     const isNiche = (m) => (m._genres || m.genres || []).some(g => NICHE_GENRE_RE.test(String(g)));
-    return [...notableRecents]
+    const sorted = [...notableRecents]
       .filter(m => !isNiche(m) && relTs(m) > 0 && relTs(m) <= Date.now() + 2 * 86400000 && Date.now() - relTs(m) <= 90 * 86400000)
       .sort((a, b) => {
         const r = relTs(b) - relTs(a);
         if (r !== 0) return r;
         return rating(b) - rating(a);
-      })
-      .slice(0, 5);
+      });
+    return dedupeSectionItems(sorted).slice(0, 5);
   }, [notableRecents, watchChart, allCatalogMovies]);
 
   // 2. Top 10 Blockbusters (strictly 10)
@@ -1771,9 +1793,11 @@ function _isExcludedItemImpl(t) {
   const top10Movies = useMemo(() => {
     if (watchChart && watchChart.sufficient && watchChart.items.length) {
       const byId = new Map(allCatalogMovies.map(m => [String(m.id || m.subjectId || ''), m]));
-      const charted = watchChart.items
-        .map(c => byId.get(String(c.mediaId || '')))
-        .filter(Boolean);
+      const charted = dedupeSectionItems(
+        watchChart.items
+          .map(c => byId.get(String(c.mediaId || '')))
+          .filter(Boolean)
+      );
       if (charted.length >= 5) return charted.slice(0, 10);
     }
     // Top 10 = the highest-rated titles among NEW movies (premiered within
@@ -1790,14 +1814,14 @@ function _isExcludedItemImpl(t) {
              (discTs(m) > 0 && now - discTs(m) <= 10 * 86400000);
     });
     const isNiche = (m) => (m._genres || m.genres || []).some(g => NICHE_GENRE_RE.test(String(g)));
-    return [...pool]
+    const sorted = [...pool]
       .filter(m => !isNiche(m))
       .sort((a, b) => {
         const r = rating(b) - rating(a);
         if (r !== 0) return r;
         return Math.max(discTs(b), relTs(b)) - Math.max(discTs(a), relTs(a));
-      })
-      .slice(0, 10);
+      });
+    return dedupeSectionItems(sorted).slice(0, 10);
   }, [allCatalogMovies, itemHasPoster, watchChart]);
 
   // 3. New Releases — premiered recently OR just arrived on the source.
@@ -1810,22 +1834,22 @@ function _isExcludedItemImpl(t) {
       const rel = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
       return !isNaN(rel) && rel > 0 ? rel : 0;
     };
-    return unifiedCatalog
+    const sorted = unifiedCatalog
       .filter(m => isNewReleaseItem(m) && itemHasPoster(m) && !m.posterDead && !isExcludedItem(m))
       .sort((a, b) => {
         const r = premiereTs(b) - premiereTs(a);
         if (r !== 0) return r;
         return (parseFloat(b.metadata?.rating || b.rating || 0)) - (parseFloat(a.metadata?.rating || a.rating || 0));
-      })
-      .slice(0, shelfCap(24));
+      });
+    return dedupeSectionItems(sorted).slice(0, shelfCap(24));
   }, [unifiedCatalog, itemHasPoster]);
 
   // Recently Added = what entered OUR app this week, arrival order.
   const recentlyAddedShelf = useMemo(() => {
-    return unifiedCatalog
+    const sorted = unifiedCatalog
       .filter(m => isRecentlyAddedItem(m) && !isNewReleaseItem(m) && itemHasPoster(m) && !m.posterDead && !isExcludedItem(m))
-      .sort((a, b) => (b.discoveredAt || 0) - (a.discoveredAt || 0))
-      .slice(0, shelfCap(24));
+      .sort((a, b) => (b.discoveredAt || 0) - (a.discoveredAt || 0));
+    return dedupeSectionItems(sorted).slice(0, shelfCap(24));
   }, [unifiedCatalog, itemHasPoster]);
 
   // 5. Action & High-Octane — merged shelf: movies + a few series
@@ -1907,28 +1931,28 @@ function _isExcludedItemImpl(t) {
       if (INDIAN.includes(m.originalLanguage || '')) return true;
       return (m._languages || []).some(l => INDIAN.includes(l));
     };
-    return unifiedCatalog
+    const filtered = unifiedCatalog
       .filter(m => isIndian(m) && itemHasPoster(m) && !isExcludedItem(m))
       .sort((a, b) => {
         const ya = getMediaYear(a);
         const yb = getMediaYear(b);
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
-      })
-      .slice(0, shelfCap(18));
+      });
+    return dedupeSectionItems(filtered).slice(0, shelfCap(18));
   }, [unifiedCatalog, itemHasPoster]);
 
   // Holiday collection — Christmas & festive, seasonal shelf.
   const holidayShelf = useMemo(() => {
-    return unifiedCatalog
+    const filtered = unifiedCatalog
       .filter(m => isHolidayItem(m) && itemHasPoster(m) && !isExcludedItem(m))
       .sort((a, b) => {
         const ya = getMediaYear(a);
         const yb = getMediaYear(b);
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
-      })
-      .slice(0, shelfCap(18));
+      });
+    return dedupeSectionItems(filtered).slice(0, shelfCap(18));
   }, [unifiedCatalog, itemHasPoster]);
 
 
@@ -1936,15 +1960,15 @@ function _isExcludedItemImpl(t) {
   const homeGenreShelves = useMemo(() => {
     const shelves = [];
     for (const g of GENRE_RULES) {
-      const items = unifiedCatalog
+      const filtered = unifiedCatalog
         .filter(m => (m._primaryGenre || pickPrimaryGenre(m._genres || [])) === g.id && itemHasPoster(m) && !isExcludedItem(m) && !isFutureDatedItem(m))
         .sort((a, b) => {
           const ya = getMediaYear(a);
           const yb = getMediaYear(b);
           if (ya !== yb) return yb - ya;
           return getItemRecency(b) - getItemRecency(a);
-        })
-        .slice(0, shelfCap(18));
+        });
+      const items = dedupeSectionItems(filtered).slice(0, shelfCap(18));
       if (items.length >= 2) shelves.push({ id: g.id, title: g.label + ' Movies', icon: g.icon, items });
     }
     return shelves;
@@ -2556,7 +2580,7 @@ function _isExcludedItemImpl(t) {
             {/* Preview shelves per genre — drawn from the merged catalog */}
             <div className="cine-shelves-container">
               {GENRE_RULES.map((genre) => {
-                const genreMovies = allCatalogMovies.filter(m => (m._genres || []).includes(genre.id)).slice(0, 8);
+                const genreMovies = dedupeSectionItems(allCatalogMovies.filter(m => (m._genres || []).includes(genre.id))).slice(0, 8);
                 if (genreMovies.length === 0) return null;
                 return (
                   <ShelfRow
@@ -2627,7 +2651,7 @@ function _isExcludedItemImpl(t) {
             {/* Preview shelves per language — drawn from the merged catalog */}
             <div className="cine-shelves-container">
               {LANGUAGE_CARDS.map((lang) => {
-                const langMovies = allCatalogMovies.filter(m => (m._allLanguages || m._languages || []).includes(lang.name)).slice(0, 8);
+                const langMovies = dedupeSectionItems(allCatalogMovies.filter(m => (m._allLanguages || m._languages || []).includes(lang.name))).slice(0, 8);
                 if (langMovies.length === 0) return null;
                 return (
                   <ShelfRow

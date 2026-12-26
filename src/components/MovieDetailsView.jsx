@@ -1,22 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
-  X,
   Play,
   Plus,
   Check,
   Star,
   Clock,
-  Globe,
-  Languages,
-  ShieldCheck,
-  Tv,
   ArrowLeft,
-  Sparkles,
-  Volume2,
   Download
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
+import { dedupeSectionItems } from '../onlineLibrary';
 import Poster from './Poster';
 import '../styles/details.css';
 
@@ -39,8 +33,6 @@ export default function MovieDetailsView({
   onSelectMovie,
   resumePercent = null
 }) {
-  const [selectedAudioVersion, setSelectedAudioVersion] = useState(0);
-
   // Instantly scroll to top when opening or switching movies, and on TV move
   // focus straight onto Play so the user always sees where the cursor is.
   useEffect(() => {
@@ -63,9 +55,6 @@ export default function MovieDetailsView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  const isOnline = Boolean(
-    movie?.source === 'MovieBox' || String(movie?.id || '').startsWith('mb_') || movie?._online
-  );
   const posterSrc = getMediaPoster(movie);
   const cleanTitle = formatCleanTitle(movie?.title || '');
 
@@ -75,29 +64,17 @@ export default function MovieDetailsView({
     return [...new Set(list.map((g) => String(g || '').trim()).filter(Boolean))].slice(0, 3);
   }, [movie]);
 
-  // Audio versions / editions — the player's Audio menu mirrors this list.
-  const audioVersions = useMemo(() => {
-    if (Array.isArray(movie?.audioVersions) && movie.audioVersions.length > 0) {
-      return movie.audioVersions;
-    }
-    const fromCatalog = Array.isArray(movie?._languages) ? movie._languages : [];
-    if (fromCatalog.length > 0) {
-      return fromCatalog.map((lang, idx) => ({ language: lang, subjectId: movie?.id || idx }));
-    }
-    return [{ language: movie?.corner || 'Original', subjectId: movie?.id || 0 }];
-  }, [movie]);
-
   // More Like This — same-genre films from the merged catalog.
   const recommendations = useMemo(() => {
     if (!allMovies || !allMovies.length || !movie) return [];
     const currentGenre = genres[0] || '';
     const currentId = movie.id;
-    return allMovies
-      .filter((m) => m.id !== currentId && (
+    return dedupeSectionItems(
+      allMovies.filter((m) => m.id !== currentId && (
         (m._genres && m._genres.includes(currentGenre)) ||
         (m.metadata?.genres && m.metadata.genres.includes(currentGenre))
       ))
-      .slice(0, 10);
+    ).slice(0, 10);
   }, [allMovies, genres, movie?.id]);
 
   if (!movie) return null;
@@ -120,30 +97,10 @@ export default function MovieDetailsView({
         )}m`
       : '');
 
-  const country = movie.countryName || movie.metadata?.country || 'Cinema';
   const saved = Boolean(isWatchlist);
 
   const handlePlaySelected = () => {
-    // Which audio edition did the user tap? Compare against the row's OWN
-    // subject id. This used to test `subjectId !== movie.id` — a raw id
-    // against "mb_<id>" — which is always true, so every Play rewrote the
-    // movie's id to the first edition's id. For titles whose edition list
-    // doesn't start with themselves the player then asked for a stream by a
-    // non-catalog id and sat at 0:00 ("isn't available").
-    const rowSubjectId = String(movie.subjectId || String(movie.id || '').replace(/^mb_/, ''));
-    const chosenVersion = audioVersions[selectedAudioVersion];
-    const chosenId = chosenVersion ? String(chosenVersion.subjectId || '') : '';
-    if (chosenId && chosenId !== rowSubjectId && chosenId !== String(movie.id || '')) {
-      // The movie keeps its catalog id; the player requests the edition via
-      // its audio selector (which resolves to ?audio=<edition id>).
-      onPlay({
-        ...movie,
-        preferredAudioSubjectId: chosenId,
-        audioLanguage: chosenVersion.language
-      });
-    } else {
-      onPlay(movie);
-    }
+    onPlay(movie);
     onClose();
   };
 
@@ -174,6 +131,8 @@ export default function MovieDetailsView({
             src={posterSrc}
             alt=""
             ratio="16 / 9"
+            width={700}
+            hideSkeleton
             eager
             className="det-hero-backdrop-img"
           />
@@ -190,6 +149,7 @@ export default function MovieDetailsView({
               src={posterSrc}
               alt={cleanTitle}
               ratio="2 / 3"
+              width={700}
               eager
               className="det-hero-portrait-poster"
             />
@@ -266,11 +226,7 @@ export default function MovieDetailsView({
                 <button
                   type="button"
                   className="det-watchlist-ghost-btn det-download-ghost-btn"
-                  onClick={() => onDownload({
-                    ...movie,
-                    preferredAudioSubjectId: audioVersions[selectedAudioVersion]?.subjectId ?? null,
-                    audioLanguage: audioVersions[selectedAudioVersion]?.language ?? null
-                  })}
+                  onClick={() => onDownload(movie)}
                   aria-label={`Download ${cleanTitle} for offline viewing`}
                   title="Download for offline viewing"
                 >
@@ -279,29 +235,6 @@ export default function MovieDetailsView({
                 </button>
               )}
             </div>
-
-            {/* Audio Editions (multi-audio online titles) */}
-            {audioVersions.length > 1 && (
-              <div className="det-audio-editions-group">
-                <span className="det-audio-editions-label">
-                  <Volume2 size={13} />
-                  <span>AUDIO EDITIONS:</span>
-                </span>
-                <div className="det-audio-pills-row">
-                  {audioVersions.map((ver, idx) => (
-                    <button
-                      key={ver.subjectId || idx}
-                      type="button"
-                      className={`det-audio-pill ${selectedAudioVersion === idx ? 'active' : ''}`}
-                      onClick={() => setSelectedAudioVersion(idx)}
-                    >
-                      <span>{ver.language}</span>
-                      {selectedAudioVersion === idx && <Check size={12} />}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </section>

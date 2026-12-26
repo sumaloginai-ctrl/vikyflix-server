@@ -22,6 +22,7 @@ import TvDetailsView from './TvDetailsView';
 import TvSearchView from './TvSearchView';
 import TvHistoryView from './TvHistoryView';
 import { getTvAction, getItemGenres, getItemLanguages, focusEl } from './tvKeys';
+import { dedupeSectionItems } from '../onlineLibrary';
 import './tv.css';
 
 const TOP_TABS = ['search', 'home', 'movies', 'series', 'languages', 'watchlist', 'history'];
@@ -138,7 +139,7 @@ export default function TvApp({
       out.push({
         id: 'continue',
         title: 'Continue Watching',
-        items: continueWatchingList.slice(0, 14),
+        items: dedupeSectionItems(continueWatchingList).slice(0, 14),
         isContinue: true
       });
     }
@@ -146,8 +147,8 @@ export default function TvApp({
       out.push({
         id: 'new',
         title: 'New Releases',
-        items: freshReleasesShelf,
-        fullItems: unifiedCatalog.slice(0, 180),
+        items: dedupeSectionItems(freshReleasesShelf),
+        fullItems: dedupeSectionItems(unifiedCatalog).slice(0, 180),
         onSeeAll: true
       });
     }
@@ -155,34 +156,36 @@ export default function TvApp({
       out.push({
         id: 'top10',
         title: 'Top 10 on MovieFlix',
-        items: top10Movies,
-        fullItems: allCatalogMovies.slice(0, 120),
+        items: dedupeSectionItems(top10Movies),
+        fullItems: dedupeSectionItems(allCatalogMovies).slice(0, 120),
         isTop10: true,
         onSeeAll: true
       });
     }
     if (indianMoviesShelf.length) {
+      const fullIndian = dedupeSectionItems(unifiedCatalog.filter((m) =>
+        String(m.countryName || '').trim() === 'India' ||
+        indianRe.test(String(m.originalLanguage || '')) ||
+        getItemLanguages(m).some((l) => indianRe.test(l))
+      ));
       out.push({
         id: 'indian',
         title: 'Indian Cinema',
-        items: indianMoviesShelf,
-        fullItems: unifiedCatalog.filter((m) =>
-          String(m.countryName || '').trim() === 'India' ||
-          indianRe.test(String(m.originalLanguage || '')) ||
-          getItemLanguages(m).some((l) => indianRe.test(l))
-        ).slice(0, 240),
+        items: dedupeSectionItems(indianMoviesShelf),
+        fullItems: fullIndian.slice(0, 240),
         onSeeAll: true
       });
     }
     for (let i = 0; i < homeGenreShelves.length; i++) {
       const g = homeGenreShelves[i];
+      const fullGenre = dedupeSectionItems(unifiedCatalog.filter((m) =>
+        getItemGenres(m).some((x) => x.toLowerCase() === String(g.id || '').toLowerCase())
+      ));
       out.push({
         id: 'genre-' + g.id,
         title: g.title,
-        items: g.items,
-        fullItems: unifiedCatalog.filter((m) =>
-          getItemGenres(m).some((x) => x.toLowerCase() === String(g.id || '').toLowerCase())
-        ).slice(0, 240),
+        items: dedupeSectionItems(g.items),
+        fullItems: fullGenre.slice(0, 240),
         onSeeAll: true
       });
     }
@@ -190,8 +193,8 @@ export default function TvApp({
       out.push({
         id: 'recent',
         title: 'Recently Added',
-        items: recentlyAddedShelf,
-        fullItems: unifiedCatalog.slice(0, 180),
+        items: dedupeSectionItems(recentlyAddedShelf),
+        fullItems: dedupeSectionItems(unifiedCatalog).slice(0, 180),
         onSeeAll: true
       });
     }
@@ -199,8 +202,8 @@ export default function TvApp({
       out.push({
         id: 'holiday',
         title: 'Holiday Picks',
-        items: holidayShelf,
-        fullItems: holidayShelf,
+        items: dedupeSectionItems(holidayShelf),
+        fullItems: dedupeSectionItems(holidayShelf),
         onSeeAll: true
       });
     }
@@ -212,10 +215,10 @@ export default function TvApp({
   // under Tamil, Telugu, English, Hindi, Malayalam, Kannada, and Korean.
   const languageShelves = useMemo(() => languagesList.map((l) => {
     const target = String(l.name || '').toLowerCase();
-    const allItems = unifiedCatalog.filter((m) =>
+    const allItems = dedupeSectionItems(unifiedCatalog.filter((m) =>
       getItemLanguages(m).some((x) => x.toLowerCase() === target) ||
       String(m.originalLanguage || '').toLowerCase() === target
-    );
+    ));
     return {
       id: 'lang-' + target,
       title: l.label || l.name,

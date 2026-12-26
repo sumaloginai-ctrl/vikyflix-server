@@ -175,27 +175,108 @@ export function orderGenresForDisplay(genres) {
 // "Gatta Kusthi [Hindi]", "The Vvaan [Hindi][CAM]" — even when the row's
 // audio is the original language. The app keeps the display name clean
 // (audio edition stays available in the player's Audio menu).
-const TITLE_LANG_RE = /^[a-z\s]*\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|korean|japanese|chinese|mandarin|cantonese|spanish|filipino|tagalog|indonesian|turkish|arabic|russian|urdu|dutch|polish|marathi|dual\s*audio)(\s+dubbed)?\b/i;
-const TITLE_QUALITY_RE = /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed)$/i;
+const TITLE_LANG_RE = /^[a-z\s]*\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|korean|japanese|chinese|mandarin|cantonese|spanish|spanishlatam|latam|esla|ptbr|filipino|tagalog|indonesian|turkish|arabic|russian|urdu|dutch|polish|marathi|gujarati|gujurati|oriya|odia|assamese|bhojpuri|french|german|italian|portuguese|vietnamese|thai|ukrainian|kurdish|malay|malaysia|persian|farsi|original|dual\s*audio)(\s+(dubbed|dub|subbed|sub|cam|camrip|hd|ts|version|audio))?$/i;
+const TITLE_QUALITY_RE = /^(cam|camrip|ts|hdtv|hd|4k|uhd|hdrip|webrip|web[ -]?dl|hdr|bluray|blu[ -]?ray|1080p|720p|480p|360p|hq|dubbed|dub|sub|subbed)$/i;
 const TITLE_FORMAT_RE = /^(full movie|full episode|full episodes|full series|complete series|movie|web series|tv series)$/i;
 // MovieBox also ships per-region EDITIONS, not just audio languages. The
 // "Version française" row of a film duplicated the Hindi row on every shelf:
 // both displayed the same clean title, so the catalog looked like it had two
 // copies. These tags identify an edition, never part of the film's name.
-const TITLE_EDITION_RE = /^(version\s+fran[çc]aise|version\s+originale|en\s+fran[çc]ais|vf|vostfr|vf\s*\/\s*vostfr|espa[nñ]ol|latino|deutsch|italiano|portugu[êe]s|original\s+audio|original|multi\s*audio)$/i;
+const TITLE_EDITION_RE = /^(version\s+fran[çc]aise|version\s+originale|en\s+fran[çc]ais|vf|vostfr|vf\s*\/\s*vostfr|espa[nñ]ol|latino|deutsch|italiano|portugu[êe]s|original\s+audio|original|multi\s*audio|(?:thai|english|hindi|tamil|telugu|spanish|french|international)\s+version|[\u0600-\u06FF\s]{2,})$/i;
 
 export function cleanCatalogTitle(raw) {
   let t = String(raw || '');
   // Drop bracketed language/quality/edition tags: [Hindi], (English Dubbed),
-  // [CAM], [Version française]…
-  t = t.replace(/[\[\(]([^\]\)]{1,32})[\]\)]/g, (full, inner) => {
+  // [CAM], [Version française], [SpanishLatam], [Gujarati], [Ukrainian]…
+  t = t.replace(/[\[\(]([^\]\)]{1,36})[\]\)]/g, (full, inner) => {
     const w = inner.trim();
     return TITLE_LANG_RE.test(w) || TITLE_QUALITY_RE.test(w) || TITLE_FORMAT_RE.test(w) || TITLE_EDITION_RE.test(w) ? ' ' : full;
   });
   // Trailing language/edition word: "The Traitors Telugu" → "The Traitors"
-  t = t.replace(/\s*[-–]?\s*\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|korean|japanese|chinese|mandarin|spanish|filipino|indonesian|turkish|arabic|russian|urdu|marathi)\s*(dubbed)?\s*$/i, '');
+  t = t.replace(/\s*[-–]?\s*\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|korean|japanese|chinese|mandarin|cantonese|spanish|spanishlatam|filipino|indonesian|turkish|arabic|russian|urdu|marathi|gujarati|gujurati|oriya|odia|assamese|bhojpuri|french|german|italian|portuguese|vietnamese|thai|ukrainian|kurdish|malay|malaysia|persian|farsi)\s*(dubbed|dub|subbed|sub)?\s*$/i, '');
   t = t.replace(/\s*[-–]?\s*\bversion\s+fran[çc]aise\s*$/i, '');
   return t.replace(/\s{2,}/g, ' ').replace(/[\s\-–]+$/, '').trim();
+}
+
+/**
+ * Normalized visible title used solely to detect duplicate cards that render
+ * with identical labels inside the same section/shelf/grid.
+ */
+export function normalizedSectionTitle(raw) {
+  let t = String(cleanCatalogTitle(raw) || raw || '');
+  t = t
+    .replace(/^www\.[a-z0-9.\-_]+\s*-\s*/gi, '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ');
+  return t
+    .normalize('NFKC')
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function sectionYearOf(m) {
+  if (!m) return 0;
+  const raw = m.metadata?.year || m.year || (m.releaseDate ? String(m.releaseDate).slice(0, 4) : 0);
+  const y = parseInt(raw, 10);
+  return !isNaN(y) && y > 1900 ? y : 0;
+}
+
+/**
+ * Guarantees a single section/shelf/grid never renders the same movie or show
+ * twice: deduplicates by id/subjectId AND by normalized display title + year
+ * (and identical title+releaseDate or same-year+country across mixed types).
+ */
+export function dedupeSectionItems(items) {
+  if (!Array.isArray(items) || items.length === 0) return items || [];
+  const out = [];
+  const seenIds = new Set();
+  const seenTypedYear = new Set();
+  const seenTypedNoYear = new Set();
+  const seenDateKey = new Set();
+  const seenTitleCountryYear = new Set();
+
+  for (let i = 0; i < items.length; i++) {
+    const m = items[i];
+    if (!m) continue;
+    const idKey = m.id ? String(m.id) : (m.subjectId ? `mb_${m.subjectId}` : '');
+    if (idKey && seenIds.has(idKey)) continue;
+
+    const norm = normalizedSectionTitle(m.title);
+    const isSeries = m._online ? String(m.subjectType) === '2' : Boolean(m.isSeries || m.subjectType === 2 || (Array.isArray(m.seasons) && m.seasons.length));
+    const kind = isSeries ? 'S' : 'M';
+    const year = sectionYearOf(m);
+    const rd = m.releaseDate ? String(m.releaseDate).slice(0, 10) : '';
+    const country = String(m.countryName || '').trim().toLowerCase();
+
+    if (norm) {
+      if (year) {
+        const tyKey = `${kind}|${norm}|${year}`;
+        if (seenTypedYear.has(tyKey)) continue;
+        // Catch missing-year twin that already entered with year=0
+        if (seenTypedNoYear.has(`${kind}|${norm}`)) continue;
+        if (rd && seenDateKey.has(`${norm}|${rd}`)) continue;
+        if (country && seenTitleCountryYear.has(`${norm}|${year}|${country}`)) continue;
+        seenTypedYear.add(tyKey);
+        if (rd) seenDateKey.add(`${norm}|${rd}`);
+        if (country) seenTitleCountryYear.add(`${norm}|${year}|${country}`);
+      } else {
+        const tnKey = `${kind}|${norm}`;
+        if (seenTypedNoYear.has(tnKey)) continue;
+        // If a dated entry with exact same type + title already sits in this shelf, skip
+        let existsTyped = false;
+        for (const k of seenTypedYear) {
+          if (k.startsWith(tnKey + '|')) { existsTyped = true; break; }
+        }
+        if (existsTyped) continue;
+        seenTypedNoYear.add(tnKey);
+      }
+    }
+
+    if (idKey) seenIds.add(idKey);
+    out.push(m);
+  }
+  return out;
 }
 
 

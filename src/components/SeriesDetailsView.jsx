@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  X,
   Play,
   Star,
   Bookmark,
@@ -12,7 +11,6 @@ import {
   TriangleAlert,
   Film,
   Tv,
-  Volume2,
   Clock,
   ShieldCheck,
   Grid,
@@ -21,6 +19,7 @@ import {
 
 import { API_BASE } from '../config';
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
+import { dedupeSectionItems } from '../onlineLibrary';
 import Poster from './Poster';
 import '../styles/details.css';
 
@@ -129,7 +128,6 @@ export default function SeriesDetailsView({
   const [seasonMenuOpen, setSeasonMenuOpen] = useState(false);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState(null);
   const [epViewMode, setEpViewMode] = useState('cards'); // 'cards' | 'grid'
-  const [selectedAudioVersion, setSelectedAudioVersion] = useState(0);
 
   // When the season picker opens on TV, focus the currently active season item.
   useEffect(() => {
@@ -164,22 +162,6 @@ export default function SeriesDetailsView({
     seasons.find((s) => s.seasonNumber === selectedSeasonNum) || seasons[0] || null;
   const episodes = activeSeason?.episodes || [];
 
-  // Audio versions / editions
-  const audioVersions = useMemo(() => {
-    if (Array.isArray(series?.audioVersions) && series.audioVersions.length > 0) {
-      return series.audioVersions;
-    }
-    const fromCatalog = Array.isArray(series?._languages) ? series._languages : [];
-    if (fromCatalog.length > 0) {
-      return fromCatalog.map((lang, idx) => ({ language: lang, subjectId: series?.id || idx }));
-    }
-    const corner = series?.corner || '';
-    if (corner) {
-      return [{ language: corner, subjectId: series?.id || 0 }];
-    }
-    return [{ language: 'Original Audio', subjectId: series?.id || 0 }];
-  }, [series]);
-
   // Presentation data
   const posterSrc = getMediaPoster(series);
   const cleanTitle = formatCleanTitle(series?.title || '');
@@ -209,7 +191,6 @@ export default function SeriesDetailsView({
     .trim() || `Experience ${cleanTitle} in pristine cinematic high definition with multi-channel immersive surround sound directly on MovieFlix.`;
 
   const stars = series?.metadata?.stars || null;
-  const audioLabel = series?.corner || (series?._languages?.[0] || 'Multi-Audio');
   const seasonCount = seasons.length || series?.totalSeasons || 1;
   const totalEpisodes =
     seasons.reduce((n, s) => n + (s.episodes?.length || 0), 0) ||
@@ -240,7 +221,7 @@ export default function SeriesDetailsView({
       if (currentTitle && formatCleanTitle(show.title) === currentTitle) continue;
       withArt.push(show);
     }
-    return withArt.slice(0, MORE_SERIES_LIMIT);
+    return dedupeSectionItems(withArt).slice(0, MORE_SERIES_LIMIT);
   }, [allSeries, series]);
 
   const handlePlaySelectedEpisode = (targetEp) => {
@@ -252,24 +233,7 @@ export default function SeriesDetailsView({
       filename: series?.title || 'Feature'
     };
     if (!onPlayEpisode) return;
-
-    const chosenVersion = audioVersions[selectedAudioVersion];
-    // Compare the chosen edition against the show's OWN subject id (not
-    // against "mb_<id>", which never matches). The show keeps its catalog id;
-    // a different edition travels as a preference and becomes ?audio=<id>.
-    const rowSubjectId = String(series?.subjectId || String(series?.id || '').replace(/^mb_/, ''));
-    const chosenId = chosenVersion ? String(chosenVersion.subjectId || '') : '';
-    const isOtherEdition = Boolean(chosenId && chosenId !== rowSubjectId && chosenId !== String(series?.id || ''));
-    const seriesPayload = {
-      ...series,
-      ...(isOtherEdition
-        ? {
-            preferredAudioSubjectId: chosenId,
-            detailPath: chosenVersion.detailPath || series.detailPath
-          }
-        : {})
-    };
-    onPlayEpisode(epToPlay, seriesPayload);
+    onPlayEpisode(epToPlay, series);
   };
 
   return (
@@ -296,6 +260,8 @@ export default function SeriesDetailsView({
             src={posterSrc}
             alt=""
             ratio="16 / 9"
+            width={700}
+            hideSkeleton
             eager
             className="det-hero-backdrop-img"
           />
@@ -313,6 +279,7 @@ export default function SeriesDetailsView({
               src={posterSrc}
               alt={cleanTitle}
               ratio="2 / 3"
+              width={700}
               eager
               className="det-hero-portrait-poster"
             />
@@ -352,28 +319,6 @@ export default function SeriesDetailsView({
                 <span>{seasonCount} {seasonCount === 1 ? 'Season' : 'Seasons'}{totalEpisodes > 0 ? ` · ${totalEpisodes} Eps` : ''}</span>
               </span>
             </div>
-
-            {/* Audio Editions Strip */}
-            {audioVersions.length > 0 && (
-              <div className="det-audio-editions-group">
-                <span className="det-audio-editions-label">
-                  <Volume2 size={13} />
-                  <span>AUDIO EDITIONS:</span>
-                </span>
-                <div className="det-audio-pills-row">
-                  {audioVersions.map((v, idx) => (
-                    <button
-                      key={`audio-${idx}`}
-                      type="button"
-                      className={`det-audio-pill ${selectedAudioVersion === idx ? 'active' : ''}`}
-                      onClick={() => setSelectedAudioVersion(idx)}
-                    >
-                      {v.language || `Edition ${idx + 1}`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {/* Primary Action Buttons */}
             <div className="det-cta-actions-row">

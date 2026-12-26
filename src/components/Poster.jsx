@@ -5,6 +5,14 @@ import { getMediaPoster } from '../utils/mediaUtils';
 // Global cache of successfully loaded and decoded artwork URLs.
 // Avoids re-showing skeletons or triggering redundant state updates on scroll.
 const loadedPosterUrls = new Set();
+// Maps base artwork URL (without query params) -> last decoded URL (e.g. w=342),
+// so opening Details or Hero immediately paints the already-cached card artwork
+// underneath while higher-res variants stream in (no blank grey skeleton box).
+const loadedPosterByPath = new Map();
+
+function baseArtworkPath(url) {
+  return String(url || '').split('?')[0];
+}
 
 /**
  * Poster — the single place artwork enters the UI.
@@ -24,6 +32,8 @@ function Poster({
   ratio = '2 / 3',
   eager = false,
   width = 0,
+  placeholderSrc = '',
+  hideSkeleton = false,
   onClick
 }) {
   const resolved = useMemo(() => {
@@ -93,8 +103,16 @@ function Poster({
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
-    if (resolved) loadedPosterUrls.add(resolved);
-    if (finalSrc) loadedPosterUrls.add(finalSrc);
+    if (resolved) {
+      loadedPosterUrls.add(resolved);
+      const base = baseArtworkPath(resolved);
+      if (base) loadedPosterByPath.set(base, resolved);
+    }
+    if (finalSrc) {
+      loadedPosterUrls.add(finalSrc);
+      const base = baseArtworkPath(finalSrc);
+      if (base) loadedPosterByPath.set(base, finalSrc);
+    }
     setStatus('ready');
   }, [resolved, finalSrc]);
 
@@ -117,8 +135,16 @@ function Poster({
     imgRef.current = img;
     if (img && img.complete) {
       if (img.naturalWidth > 0) {
-        if (resolved) loadedPosterUrls.add(resolved);
-        if (finalSrc) loadedPosterUrls.add(finalSrc);
+        if (resolved) {
+          loadedPosterUrls.add(resolved);
+          const base = baseArtworkPath(resolved);
+          if (base) loadedPosterByPath.set(base, resolved);
+        }
+        if (finalSrc) {
+          loadedPosterUrls.add(finalSrc);
+          const base = baseArtworkPath(finalSrc);
+          if (base) loadedPosterByPath.set(base, finalSrc);
+        }
         setStatus('ready');
       } else if (attempt >= 2) {
         setStatus('error');
@@ -141,13 +167,41 @@ function Poster({
     return w > 0 && h > 0 ? `${((h / w) * 100).toFixed(4)}%` : '150%';
   }, [ratio]);
 
+  const previewSrc = useMemo(() => {
+    if (status === 'ready') return '';
+    if (placeholderSrc && loadedPosterUrls.has(placeholderSrc) && placeholderSrc !== finalSrc) {
+      return placeholderSrc;
+    }
+    const base = baseArtworkPath(resolved);
+    const cached = base ? loadedPosterByPath.get(base) : '';
+    if (cached && cached !== finalSrc) return cached;
+    if (placeholderSrc) {
+      const pBase = baseArtworkPath(placeholderSrc);
+      const cachedP = pBase ? loadedPosterByPath.get(pBase) : '';
+      if (cachedP && cachedP !== finalSrc) return cachedP;
+    }
+    return '';
+  }, [status, placeholderSrc, resolved, finalSrc]);
+
   return (
     <div
       className={`vf-poster ${className}`}
       style={{ aspectRatio: ratio, '--poster-pad': ratioPad }}
       onClick={onClick}
     >
-      {status === 'loading' && <div className="vf-skeleton vf-poster-skeleton" />}
+      {status === 'loading' && !hideSkeleton && !previewSrc && <div className="vf-skeleton vf-poster-skeleton" />}
+
+      {previewSrc && status !== 'error' && (
+        <img
+          src={previewSrc}
+          alt=""
+          aria-hidden="true"
+          className={`vf-poster-img ${imgClassName} is-ready vf-poster-preview`}
+          style={{ position: 'absolute', inset: 0 }}
+          decoding="async"
+          referrerPolicy="no-referrer"
+        />
+      )}
 
       {resolved && status !== 'error' && (
         <img
@@ -187,6 +241,8 @@ function arePosterPropsEqual(prevProps, nextProps) {
   if (prevProps.ratio !== nextProps.ratio) return false;
   if (prevProps.eager !== nextProps.eager) return false;
   if (prevProps.width !== nextProps.width) return false;
+  if (prevProps.placeholderSrc !== nextProps.placeholderSrc) return false;
+  if (prevProps.hideSkeleton !== nextProps.hideSkeleton) return false;
   if (prevProps.onClick !== nextProps.onClick) return false;
 
   const prevId = prevProps.item?.id || prevProps.item?.title;

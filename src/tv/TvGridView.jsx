@@ -3,6 +3,7 @@ import { ArrowLeft, Star, Film } from 'lucide-react';
 import Poster from '../components/Poster';
 import { formatCleanTitle, getMediaPoster } from '../utils/mediaUtils';
 import { getCardMetaLine, getItemGenres, getItemRating, getItemYearNum, isItemSeries, focusEl } from './tvKeys';
+import { dedupeSectionItems } from '../onlineLibrary';
 
 const COLS = 5;
 const BATCH = 30;
@@ -38,7 +39,7 @@ export default function TvGridView({
   const [visibleCount, setVisibleCount] = useState(BATCH);
 
   const filtered = useMemo(() => {
-    let list = Array.isArray(items) ? items : [];
+    let list = Array.isArray(items) ? dedupeSectionItems(items) : [];
     if (genreFilter && genreFilter !== 'All') {
       const target = genreFilter.toLowerCase();
       list = list.filter((m) => getItemGenres(m).some((g) => g.toLowerCase() === target));

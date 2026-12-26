@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, pickPrimaryGenre } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, pickPrimaryGenre, dedupeSectionItems } from '../onlineLibrary';
 import '../styles/catalog.css';
 
 const getMediaYear = (m) => {
@@ -363,7 +363,7 @@ export default function AllMoviesView({
     }
 
     const q = searchQuery.toLowerCase().trim();
-    return movies
+    const filteredList = movies
       .filter((movie) => {
         if (selectedSection === 'new-releases') {
           if (!isNewReleaseItem(movie)) return false;
@@ -441,6 +441,7 @@ export default function AllMoviesView({
             return 0;
         }
       });
+    return dedupeSectionItems(filteredList);
   }, [movies, searchQuery, selectedGenres, selectedLanguages, selectedSection, top10List, top10IdSet, sortBy]);
 
   // Categorized Sections for default segmented view (Deduplicated across shelves)
@@ -466,19 +467,19 @@ export default function AllMoviesView({
       const rel = m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
       return !isNaN(rel) && rel > 0 ? rel : 0;
     };
-    const allFresh = movies
+    const allFresh = dedupeSectionItems(movies
       .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isNewReleaseItem(m))
       .sort((a, b) => {
         // Newest cinematic releases first — release date is the clock.
         const r = premiereTs(b) - premiereTs(a);
         if (r !== 0) return r;
         return (parseFloat(b.metadata?.rating || b.rating || 0)) - (parseFloat(a.metadata?.rating || a.rating || 0));
-      });
+      }));
 
     // 1a. Recently Added — what entered OUR app this week, arrival order.
-    const allRecent = movies
+    const allRecent = dedupeSectionItems(movies
       .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isRecentlyAddedItem(m) && !isNewReleaseItem(m))
-      .sort((a, b) => arrivalTs(b) - arrivalTs(a));
+      .sort((a, b) => arrivalTs(b) - arrivalTs(a)));
     if (allRecent.length > 0) {
       list.push({
         id: 'recently-added',
@@ -491,13 +492,13 @@ export default function AllMoviesView({
     }
 
     // 1b. Holiday collection — Christmas & festive titles (seasonal)
-    const holidayItems = movies
+    const holidayItems = dedupeSectionItems(movies
       .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isHolidayItem(m))
       .sort((a, b) => {
         const ya = getMediaYear(a), yb = getMediaYear(b);
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
-      });
+      }));
     if (holidayItems.length > 0) {
       list.push({
         id: 'holiday',
@@ -527,13 +528,13 @@ export default function AllMoviesView({
 
     // 1b. Indian Movies — a cross-cutting collection (no exclusive claim:
     // Indian films also belong to their genre shelves below).
-    const indianItems = movies
+    const indianItems = dedupeSectionItems(movies
       .filter(m => (m.poster || m.posterUrl) && !m.posterDead && isIndianTitle(m))
       .sort((a, b) => {
         const ya = getMediaYear(a), yb = getMediaYear(b);
         if (ya !== yb) return yb - ya;
         return getItemRecency(b) - getItemRecency(a);
-      });
+      }));
     if (indianItems.length > 0) {
       list.push({
         id: 'indian-movies',
@@ -560,11 +561,11 @@ export default function AllMoviesView({
       });
 
       if (match.length >= 2) {
-        const sortedMatch = [...match].sort((a, b) => {
+        const sortedMatch = dedupeSectionItems([...match].sort((a, b) => {
           const ya = getMediaYear(a), yb = getMediaYear(b);
           if (ya !== yb) return yb - ya;
           return getItemRecency(b) - getItemRecency(a);
-        });
+        }));
         const rowItems = sortedMatch.slice(0, 16);
         rowItems.forEach(m => assignedIds.add(m.id));
         list.push({

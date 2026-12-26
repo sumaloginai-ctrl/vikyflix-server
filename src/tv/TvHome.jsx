@@ -199,7 +199,7 @@ export default function TvHome({
 
           <div className="tvx-stage-meta">
             {stageRating && (
-              <span className="tvx-pill tvx-pill--gold">
+              <span className="tvx-pill tvx-pill--accent">
                 <Star size={12} fill="currentColor" aria-hidden="true" />
                 {stageRating}
               </span>
