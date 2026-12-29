@@ -469,16 +469,16 @@ app.get('/api/app/version', async (req, res) => {
   const found = await findApkFile(apkNames);
   const apk = found ? await describeApk(found.apkPath) : null;
   res.json({
-    versionCode: 139,
-    versionName: '2.14.12',
+    versionCode: 140,
+    versionName: '2.14.13',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.12 — Fixed More Like This and More Web Series rails on TV and mobile Details to load all cached w=342 recommendation posters immediately and exclude future-dated or artwork-less rows.'
-      : 'MovieFlix 2.14.12 — Fixed More Like This and More Web Series rails on TV and mobile Details to load all cached w=342 recommendation posters immediately and exclude future-dated or artwork-less rows.'
+      ? 'MovieFlix TV 2.14.13 — Fixed Top 10 on MovieFlix and See All to backfill remaining slots up to 10 titles when weekly watch history has fewer than 10 movies.'
+      : 'MovieFlix 2.14.13 — Fixed Top 10 on MovieFlix and See All to backfill remaining slots up to 10 titles when weekly watch history has fewer than 10 movies.'
   });
 });
 
