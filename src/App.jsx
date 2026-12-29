@@ -1791,37 +1791,46 @@ function _isExcludedItemImpl(t) {
   // rating, so the list could not change for months.)
 
   const top10Movies = useMemo(() => {
-    if (watchChart && watchChart.sufficient && watchChart.items.length) {
-      const byId = new Map(allCatalogMovies.map(m => [String(m.id || m.subjectId || ''), m]));
-      const charted = dedupeSectionItems(
-        watchChart.items
-          .map(c => byId.get(String(c.mediaId || '')))
-          .filter(Boolean)
-      );
-      if (charted.length >= 5) return charted.slice(0, 10);
-    }
-    // Top 10 = the highest-rated titles among NEW movies (premiered within
-    // 30 days or just arrived). Rating leads, newest breaks ties — the
-    // chart refreshes by itself as new movies update and collect ratings.
+    const byId = new Map(allCatalogMovies.map(m => [String(m.id || m.subjectId || ''), m]));
+    const charted = (watchChart && watchChart.sufficient && watchChart.items.length)
+      ? dedupeSectionItems(
+          watchChart.items
+            .map(c => byId.get(String(c.mediaId || '')))
+            .filter(m => m && itemHasPoster(m) && !m.posterDead)
+        )
+      : [];
+    const leadCharted = charted.length >= 5 ? charted.slice(0, 10) : [];
+    if (leadCharted.length >= 10) return leadCharted;
+
+    // Top 10 = real watched leaders (when sufficient) backfilled to 10 slots
+    // by rolling highest-rated NEW movies (premiered within 30 days or arrived
+    // within 10 days), with broad high-rated catalog fallback if needed.
     const now = Date.now();
+    const futureCut = now + 2 * 86400000;
     const relTs = (m) => m.releaseDate ? new Date(m.releaseDate).getTime() : 0;
     const discTs = (m) => typeof m.discoveredAt === 'number' ? m.discoveredAt : 0;
     const rating = (m) => parseFloat(m.metadata?.rating || m.rating || 0) || 0;
-    const pool = allCatalogMovies.filter(m => {
-      if (!itemHasPoster(m) || m.posterDead) return false;
-      if (rating(m) < 4.5 || rating(m) > 9.9) return false;
-      return (relTs(m) > 0 && now - relTs(m) <= 30 * 86400000) ||
-             (discTs(m) > 0 && now - discTs(m) <= 10 * 86400000);
-    });
     const isNiche = (m) => (m._genres || m.genres || []).some(g => NICHE_GENRE_RE.test(String(g)));
-    const sorted = [...pool]
-      .filter(m => !isNiche(m))
-      .sort((a, b) => {
-        const r = rating(b) - rating(a);
-        if (r !== 0) return r;
-        return Math.max(discTs(b), relTs(b)) - Math.max(discTs(a), relTs(a));
-      });
-    return dedupeSectionItems(sorted).slice(0, 10);
+    const rankSort = (a, b) => {
+      const r = rating(b) - rating(a);
+      if (r !== 0) return r;
+      return Math.max(discTs(b), relTs(b)) - Math.max(discTs(a), relTs(a));
+    };
+    const eligible = allCatalogMovies.filter(m => {
+      if (!itemHasPoster(m) || m.posterDead || isNiche(m)) return false;
+      const rel = relTs(m);
+      if (rel > futureCut) return false;
+      const r = rating(m);
+      return r >= 4.5 && r <= 9.9;
+    });
+    const rollingSorted = eligible
+      .filter(m => (relTs(m) > 0 && now - relTs(m) <= 30 * 86400000) ||
+                   (discTs(m) > 0 && now - discTs(m) <= 10 * 86400000))
+      .sort(rankSort);
+    const combined = dedupeSectionItems([...leadCharted, ...rollingSorted]);
+    if (combined.length >= 10) return combined.slice(0, 10);
+    const broadSorted = [...eligible].sort(rankSort);
+    return dedupeSectionItems([...combined, ...broadSorted]).slice(0, 10);
   }, [allCatalogMovies, itemHasPoster, watchChart]);
 
   // 3. New Releases — premiered recently OR just arrived on the source.
@@ -2513,6 +2522,7 @@ function _isExcludedItemImpl(t) {
             movies={allCatalogMovies}
             genresList={GENRE_RULES}
             languagesList={LANGUAGE_CARDS}
+            top10Movies={top10Movies}
             initialGenre={catalogInitialGenre}
             initialLanguage={catalogInitialLanguage}
             initialSection={catalogInitialSection}

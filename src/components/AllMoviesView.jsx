@@ -191,6 +191,7 @@ export default function AllMoviesView({
   movies = [],
   genresList = [],
   languagesList = [],
+  top10Movies = null,
   initialGenre = null,
   initialLanguage = null,
   initialSection = null,
@@ -243,10 +244,13 @@ export default function AllMoviesView({
     };
   }, [showSortMenu]);
 
-  // Strictly Top 10 blockbusters based on rating
-  // Rolling Top 10: recent releases compete first, all-time greats fill.
+  // Strictly Top 10 blockbusters — prefer the app's watch-chart-backed
+  // Top 10 so "See All" matches Home 1:1, with deduplicated rolling fallback.
   const top10List = useMemo(() => {
-    const withPoster = movies.filter(m => Boolean(m.poster || m.posterUrl || m.image || m.metadata?.poster || (m._online && (m.id || m.subjectId))));
+    if (Array.isArray(top10Movies) && top10Movies.length) {
+      return dedupeSectionItems(top10Movies).slice(0, 10);
+    }
+    const withPoster = movies.filter(m => Boolean(m.poster || m.posterUrl || m.image || m.metadata?.poster || (m._online && (m.id || m.subjectId))) && !m.posterDead && !isFutureDatedItem(m));
     const now = Date.now();
     const RECENT_WINDOW = 30 * 86400000;
     const tsOf = (m) => {
@@ -254,25 +258,22 @@ export default function AllMoviesView({
       const t = getItemRecency(m);
       return t > 0 ? t : 0;
     };
-    const rank = (pool) => [...pool]
-      .sort((a, b) => {
+    const rank = (pool) => dedupeSectionItems(
+      [...pool].sort((a, b) => {
         const rA = parseFloat(a.metadata?.rating || a.rating) || 0;
         const rB = parseFloat(b.metadata?.rating || b.rating) || 0;
         if (rB !== rA) return rB - rA;
         return tsOf(b) - tsOf(a);
       })
-      .slice(0, 10);
+    ).slice(0, 10);
     const fresh = withPoster.filter(m => now - tsOf(m) <= RECENT_WINDOW && tsOf(m) > 0);
     const list = rank(fresh);
     if (list.length < 10) {
-      const seen = new Set(list.map(m => m.id));
-      for (const m of rank(withPoster)) {
-        if (list.length >= 10) break;
-        if (!seen.has(m.id)) { list.push(m); seen.add(m.id); }
-      }
+      const broad = rank(withPoster);
+      return dedupeSectionItems([...list, ...broad]).slice(0, 10);
     }
     return list;
-  }, [movies]);
+  }, [movies, top10Movies]);
 
   const top10IdSet = useMemo(() => new Set(top10List.map(m => m.id)), [top10List]);
 
