@@ -378,12 +378,85 @@ function clientToken() {
 }
 
 // detail and subject/play sit behind the site's VIP header gate. Its browser
-// bundle adds `x-fetc-url` and `x-fetch-thief`, each ending in a Latin-1
-// NBSP (0xA0); omitting x-fetc-url returns HTTP 403, and omitting
-// x-fetch-thief (added upstream Dec 2026, ERR-47) replaces every movie stream
+// bundle adds `x-fetc-url`, `x-fetch-thief`, and `x-fetch-thief1` (added Dec
+// 2026), each ending in a Latin-1 NBSP (0xA0); omitting x-fetc-url returns
+// HTTP 403, and omitting the fetch-thief headers replaces every movie stream
 // with a "This version will be discontinued soon" decoy MP4.
-const FETC_URL_HEADER = 'h5sec\u00a0';
-const FETCH_THIEF_HEADER = 'everyday\u00a0';
+const BASE_PLAY_HEADERS = {
+  'x-fetc-url': 'h5sec\u00a0',
+  'x-fetch-thief': 'everyday\u00a0',
+  'x-fetch-thief1': 'everyday1\u00a0'
+};
+let dynamicPlayHeaders = { ...BASE_PLAY_HEADERS };
+let dynamicHeadersAt = 0;
+let dynamicHeadersInflight = null;
+
+function decodeJsHeaderValue(raw) {
+  const unescaped = String(raw || '')
+    .replace(/\\x([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\u([0-9a-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  if (!unescaped || unescaped.length > 64 || /[\r\n]/.test(unescaped)) return null;
+  if (!/^[\x20-\x7e\u00a0]+$/.test(unescaped)) return null;
+  return unescaped;
+}
+
+async function refreshDynamicPlayHeaders(detailPath = '', cleanSubId = '') {
+  if (dynamicHeadersInflight) return dynamicHeadersInflight;
+  if (Date.now() - dynamicHeadersAt < 60 * 1000) return false;
+  dynamicHeadersAt = Date.now();
+  dynamicHeadersInflight = (async () => {
+    try {
+      const slug = detailPath ? encodeURIComponent(detailPath) : 'love-bite';
+      const id = cleanSubId ? encodeURIComponent(cleanSubId) : '7527599150482210880';
+      const pageUrl = `${PLAY_HOST}/spa/videoPlayPage/movies/${slug}?id=${id}`;
+      const htmlRes = await fetch(pageUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36' },
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!htmlRes.ok) return false;
+      const html = await htmlRes.text();
+      const scriptRe = /(?:src|href)=["']([^"']*assets\/index\.[^"']+\.js[^"']*)["']/gi;
+      const scriptUrls = [];
+      let sm;
+      while ((sm = scriptRe.exec(html)) !== null) {
+        try {
+          const resolved = new URL(sm[1], PLAY_HOST);
+          if (resolved.protocol === 'https:' && (resolved.hostname === 'h5-static.aoneroom.com' || resolved.hostname === 'mzfi.me')) {
+            scriptUrls.push(resolved.href);
+          }
+        } catch (e) {}
+      }
+      if (!scriptUrls.length) return false;
+      let updated = false;
+      for (const sUrl of scriptUrls.slice(0, 2)) {
+        const jsRes = await fetch(sUrl, { signal: AbortSignal.timeout(6000) });
+        if (!jsRes.ok) continue;
+        const js = await jsRes.text();
+        const hdrRe = /"(x-(?:fetc|fetch)[a-z0-9-]{0,24})"\s*:\s*"([^"\r\n]{1,64})"/gi;
+        let hm;
+        while ((hm = hdrRe.exec(js)) !== null) {
+          const k = hm[1].toLowerCase();
+          const v = decodeJsHeaderValue(hm[2]);
+          if (v && dynamicPlayHeaders[k] !== v) {
+            dynamicPlayHeaders = { ...dynamicPlayHeaders, [k]: v };
+            updated = true;
+          }
+        }
+      }
+      if (updated) console.log('[MovieBox] Refreshed dynamic play headers:', Object.keys(dynamicPlayHeaders).join(', '));
+      return updated;
+    } catch (e) {
+      console.warn('[MovieBox] Dynamic play header scan failed:', e.message);
+      return false;
+    }
+  })().finally(() => { dynamicHeadersInflight = null; });
+  return dynamicHeadersInflight;
+}
+
+function getPlayHeaders() {
+  return { ...dynamicPlayHeaders };
+}
+
 function isDecoyNoticeStream(s) {
   const u = String(s && s.url || '');
   if (!u) return true;
@@ -471,7 +544,7 @@ async function bffFetch(url, options = {}, host = new URL(url).origin) {
       // a Bearer token; browse endpoints accept either. Send both shapes so
       // one session works across filter, search, detail and play.
       ...(session.token ? { 'Authorization': `Bearer ${session.token}`, 'X-User': session.xUser || session.token } : {}),
-      ...(needsFetcHeader(targetUrl) ? { 'x-fetc-url': FETC_URL_HEADER, 'x-fetch-thief': FETCH_THIEF_HEADER } : {}),
+      ...(needsFetcHeader(targetUrl) ? dynamicPlayHeaders : {}),
       ...(options.headers || {})
     });
     return fetch(targetUrl, {
@@ -1975,6 +2048,15 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
 
   let { body, error: playError } = await racePlayHosts(se, ep, isEpisode);
 
+  // If MovieBox rotated an anti-scraper header and returned the legacy notice
+  // decoy, pull the live SPA header map once and retry before failing.
+  if (!body && playError && /legacy notice video/i.test(String(playError.message || ''))) {
+    const refreshed = await refreshDynamicPlayHeaders(detailPath, cleanSubId);
+    if (refreshed) {
+      ({ body, error: playError } = await racePlayHosts(se, ep, isEpisode));
+    }
+  }
+
   // If a movie returned no resource when called without se/ep, verify once
   // against /detail whether it is actually a series and retry S1E1.
   if (!isEpisode && (!body?.data?.streams?.length)) {
@@ -2315,6 +2397,8 @@ module.exports = {
   searchMovieBox,
   matchMovieBoxMetadata,
   resolveMovieBoxStream,
+  getPlayHeaders,
+  refreshDynamicPlayHeaders,
   invalidateStreamCache,
   peekMovieBoxStream,
   fetchSeriesSeasons,

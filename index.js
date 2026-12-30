@@ -13,7 +13,7 @@ require('dotenv').config();
 
 const { pruneCache } = require('./transcoder');
 const { searchOnlineSubtitles, downloadAndConvertSubtitle, srtToVtt, isPrivateHost, writeSubtitleFile } = require('./subtitles');
-const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, harvestLatestAndRatedSlices, harvestYearSlices, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta, bffFetch } = require('./moviebox');
+const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, harvestLatestAndRatedSlices, harvestYearSlices, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, getPlayHeaders, refreshDynamicPlayHeaders, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta, bffFetch } = require('./moviebox');
 const telemetry = require('./telemetry');
 const activity = require('./activity');
 const push = require('./push');
@@ -420,7 +420,7 @@ async function resolveApkCdnUrl(repoFile, apkPath) {
   return task;
 }
 
-async function serveApkDownload(req, res, names, downloadName, notFoundMsg) {
+async function serveApkDownload(req, res, names, downloadName, notFoundMsg, allowCdnRedirect = true) {
   const found = await findApkFile(names);
   if (!found) return res.status(404).send(notFoundMsg);
 
@@ -433,7 +433,7 @@ async function serveApkDownload(req, res, names, downloadName, notFoundMsg) {
     req.headers['x-forwarded-host'] ||
     /vikyflix\.uk|onrender\.com/i.test(host)
   );
-  if (req.method === 'GET' && isPublic && req.query.direct !== '1') {
+  if (allowCdnRedirect && req.method === 'GET' && isPublic && req.query.direct !== '1') {
     const cdnUrl = await resolveApkCdnUrl(found.repoFile, found.apkPath);
     if (cdnUrl) {
       res.setHeader('X-Download-Via', 'jsdelivr-cdn');
@@ -469,16 +469,16 @@ app.get('/api/app/version', async (req, res) => {
   const found = await findApkFile(apkNames);
   const apk = found ? await describeApk(found.apkPath) : null;
   res.json({
-    versionCode: 140,
-    versionName: '2.14.13',
+    versionCode: 141,
+    versionName: '2.14.14',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.13 — Fixed Top 10 on MovieFlix and See All to backfill remaining slots up to 10 titles when weekly watch history has fewer than 10 movies.'
-      : 'MovieFlix 2.14.13 — Fixed Top 10 on MovieFlix and See All to backfill remaining slots up to 10 titles when weekly watch history has fewer than 10 movies.'
+      ? 'MovieFlix TV 2.14.14 — Restored playback after upstream MovieBox x-fetch-thief1 rotation (with live header self-healing) and fixed TV in-app update downloads so tapping Update downloads MovieFlixTV.apk directly instead of routing into the website.'
+      : 'MovieFlix 2.14.14 — Restored playback after upstream MovieBox x-fetch-thief1 rotation (with live header self-healing) and fixed TV in-app update downloads so tapping Update downloads MovieFlixTV.apk directly instead of routing into the website.'
   });
 });
 
@@ -509,10 +509,32 @@ app.get(['/download/share', '/movieflix-share.apk'], (req, res) => (
   serveApkDownload(req, res, ['MovieFlix-Share.apk'], 'MovieFlix-Share.apk', 'Share build not found')
 ));
 
-// Android TV APK download (MovieFlix TV, uk.vikyflix.tv)
+// Android TV APK download (MovieFlix TV, uk.vikyflix.tv).
+// Direct 200 attachment by default (cdn=1 opts in): TV browsers with cached SW
+// or strict download managers turn cross-origin 302 redirects into the web shell.
 app.get(['/download/tv', '/movieflixtv.apk'], (req, res) => (
-  serveApkDownload(req, res, ['MovieFlixTV.apk', 'MovieFlixTv.apk'], 'MovieFlixTV.apk', 'MovieFlix TV APK not found on server')
+  serveApkDownload(req, res, ['MovieFlixTV.apk', 'MovieFlixTv.apk'], 'MovieFlixTV.apk', 'MovieFlix TV APK not found on server', req.query.cdn === '1')
 ));
+
+// Service-worker-exempt API download aliases (older cached sw.js skips /api/*)
+app.get('/api/app/download', (req, res) => (
+  serveApkDownload(req, res, ['MovieFlix.apk'], 'MovieFlix.apk', 'Mobile build not found')
+));
+app.get('/api/app/download/share', (req, res) => (
+  serveApkDownload(req, res, ['MovieFlix-Share.apk'], 'MovieFlix-Share.apk', 'Share build not found')
+));
+app.get('/api/app/download/tv', (req, res) => (
+  serveApkDownload(req, res, ['MovieFlixTV.apk', 'MovieFlixTv.apk'], 'MovieFlixTV.apk', 'MovieFlix TV APK not found on server', req.query.cdn === '1')
+));
+
+// Active MovieBox upstream play headers for installed Android/TV LocalStreamServer self-healing
+app.get('/api/moviebox/play-headers', rateLimit({ windowMs: 60000, max: 30, globalMax: 300 }), async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.query.refresh === '1') {
+    await refreshDynamicPlayHeaders().catch(() => {});
+  }
+  res.json({ headers: getPlayHeaders() });
+});
 
 // Direct download endpoint for LG webOS Smart TV package (.ipk)
 app.get(['/download/lg', '/download/webos', '/vikyflix.ipk'], (req, res) => {
