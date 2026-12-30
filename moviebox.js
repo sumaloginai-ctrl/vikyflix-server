@@ -408,22 +408,31 @@ async function refreshDynamicPlayHeaders(detailPath = '', cleanSubId = '') {
     try {
       const slug = detailPath ? encodeURIComponent(detailPath) : 'love-bite';
       const id = cleanSubId ? encodeURIComponent(cleanSubId) : '7527599150482210880';
-      const pageUrl = `${PLAY_HOST}/spa/videoPlayPage/movies/${slug}?id=${id}`;
-      const htmlRes = await fetch(pageUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36' },
-        signal: AbortSignal.timeout(6000)
-      });
-      if (!htmlRes.ok) return false;
-      const html = await htmlRes.text();
+      const pageCandidates = [
+        `${PLAY_HOST}/spa/videoPlayPage/movies/${slug}?id=${id}`,
+        'https://h5-static.aoneroom.com/spa/videoPlayPage/'
+      ];
       const scriptRe = /(?:src|href)=["']([^"']*assets\/index\.[^"']+\.js[^"']*)["']/gi;
       const scriptUrls = [];
-      let sm;
-      while ((sm = scriptRe.exec(html)) !== null) {
+      for (const pageUrl of pageCandidates) {
         try {
-          const resolved = new URL(sm[1], PLAY_HOST);
-          if (resolved.protocol === 'https:' && (resolved.hostname === 'h5-static.aoneroom.com' || resolved.hostname === 'mzfi.me')) {
-            scriptUrls.push(resolved.href);
+          const htmlRes = await fetch(pageUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36' },
+            signal: AbortSignal.timeout(5000)
+          });
+          if (!htmlRes.ok) continue;
+          const html = await htmlRes.text();
+          let sm;
+          scriptRe.lastIndex = 0;
+          while ((sm = scriptRe.exec(html)) !== null) {
+            try {
+              const resolved = new URL(sm[1], pageUrl);
+              if (resolved.protocol === 'https:' && (resolved.hostname === 'h5-static.aoneroom.com' || resolved.hostname === 'mzfi.me')) {
+                if (!scriptUrls.includes(resolved.href)) scriptUrls.push(resolved.href);
+              }
+            } catch (e) {}
           }
+          if (scriptUrls.length) break;
         } catch (e) {}
       }
       if (!scriptUrls.length) return false;
@@ -1999,7 +2008,7 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
     const attempts = playHosts.map(async (host, idx) => {
       const playUrl = `${host}/wefeed-h5api-bff/subject/play` +
         `?subjectId=${encodeURIComponent(cleanSubId)}&se=${episodeMode ? useSe : 0}&ep=${episodeMode ? useEp : 0}` +
-        `&detailPath=${encodeURIComponent(detailPath)}` +
+        `&seep=all&detailPath=${encodeURIComponent(detailPath)}` +
         `&streamSignType=1&supportCodecs%5Bh264%5D=1`;
       const referer = episodeMode
         ? `${host}/spa/videoPlayPage/series/${detailPath}?id=${cleanSubId}&se=${useSe}&ep=${useEp}`
@@ -2040,9 +2049,10 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
       timers.forEach(t => clearTimeout(t));
       const errors = Array.isArray(aggErr?.errors) ? aggErr.errors : [aggErr];
       const withBody = errors.find(e => e && e._emptyBody);
+      const decoyErr = errors.find(e => e && /legacy notice video/i.test(String(e.message || '')));
       __log(`play hosts failed (${errors.length})`);
       if (withBody) return { body: withBody._emptyBody, error: null };
-      return { body: null, error: errors[0] || new Error('Stream request failed') };
+      return { body: null, error: decoyErr || errors[0] || new Error('Stream request failed') };
     }
   };
 
