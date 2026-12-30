@@ -172,10 +172,13 @@ export default function AppUpdateModal({
         }, 400);
         return;
       }
+      const browserDownloadUrl = updateInfo.packageName === 'uk.vikyflix.tv'
+        ? url.toString()
+        : `${url.origin}/api/app/download`;
       try {
-        await Browser.open({ url: url.toString() });
+        await Browser.open({ url: browserDownloadUrl });
       } catch {
-        window.location.href = url.toString();
+        window.location.href = browserDownloadUrl;
       }
       setIsUpdating(false);
       busyRef.current = false;

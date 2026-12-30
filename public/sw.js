@@ -18,7 +18,7 @@
  */
 'use strict';
 
-const VERSION = 'movieflix-v1';
+const VERSION = 'movieflix-v2';
 const SHELL_CACHE = VERSION + '-shell';
 const ASSET_CACHE = VERSION + '-assets';
 const OWN_CACHE_PREFIX = 'movieflix-';
@@ -90,10 +90,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cross-origin traffic (custom/fallback API hosts, poster CDNs) and the API
-  // are never cached or rewritten.
+  // Cross-origin traffic (custom/fallback API hosts, poster CDNs), the API,
+  // APK/IPK downloads, and promo kit are never cached or rewritten.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('/api/') === 0) return;
+  if (
+    url.pathname.indexOf('/download') === 0 ||
+    url.pathname === '/promo' ||
+    url.pathname.indexOf('/promo/') === 0 ||
+    /\.(apk|ipk)$/i.test(url.pathname)
+  ) return;
 
   if (request.mode === 'navigate' || request.destination === 'document') {
     event.respondWith(networkFirstNavigation(request));
@@ -121,7 +127,7 @@ self.addEventListener('fetch', (event) => {
 async function networkFirstNavigation(request) {
   try {
     const response = await fetch(request);
-    if (response && response.ok) return response;
+    if (response && (response.ok || response.type === 'opaqueredirect')) return response;
   } catch (err) {
     /* Offline, DNS failure or a network reset: fall through to the cache. */
   }
