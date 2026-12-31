@@ -521,6 +521,28 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   const media = mediaOverride || movie;
   const mediaId = media && media.id;
 
+  // Hydrate missing dub editions (e.g. a Tamil dub on a stale single/Hindi card)
+  // without interrupting playback when selectedAudioIndex is null.
+  const [hydratedAudioVersions, setHydratedAudioVersions] = useState(null);
+  useEffect(() => {
+    setHydratedAudioVersions(null);
+  }, [mediaId]);
+
+  const onlineAudioVersions = useMemo(() => {
+    if (!isOnlineTitle) return [];
+    const base = Array.isArray(media?.audioVersions) ? media.audioVersions : [];
+    if (Array.isArray(hydratedAudioVersions) && hydratedAudioVersions.length >= base.length) {
+      return hydratedAudioVersions;
+    }
+    return base;
+  }, [isOnlineTitle, media?.audioVersions, hydratedAudioVersions]);
+
+  const defaultOnlineAudioIndex = useMemo(() => {
+    if (!onlineAudioVersions.length) return -1;
+    const baseId = String(media?.subjectId || String(media?.id || '').replace(/^mb_/, ''));
+    return onlineAudioVersions.findIndex((v) => v && String(v.subjectId) === baseId);
+  }, [onlineAudioVersions, media?.id, media?.subjectId]);
+
   // ERR-5: friendly full-screen fallback when a title's stream cannot be
   // resolved at all (404 / "no playable stream" / "checked recently").
   const [titleUnavailable, setTitleUnavailable] = useState(false);
@@ -542,6 +564,57 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
   useEffect(() => {
     titleUnavailableRef.current = titleUnavailable;
   }, [titleUnavailable]);
+
+  useEffect(() => {
+    if (!isOnlineTitle || !mediaId || titleUnavailable) return undefined;
+    if (media?.dubsEnriched) return undefined;
+    const existingCount = Array.isArray(media?.audioVersions) ? media.audioVersions.length : 0;
+    if (existingCount > 2) return undefined;
+    let cancelled = false;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, 5000);
+    (async () => {
+      const applyVersions = (versions) => {
+        if (cancelled || !Array.isArray(versions) || versions.length <= existingCount) return false;
+        setHydratedAudioVersions(versions);
+        const pref = media?.preferredAudioSubjectId;
+        const baseSub = String(media?.subjectId || String(mediaId).replace(/^mb_/, ''));
+        if (pref && String(pref) !== baseSub) {
+          const idx = versions.findIndex((v) => v && String(v.subjectId) === String(pref));
+          if (idx >= 0) setSelectedAudioIndex(idx);
+        }
+        return true;
+      };
+      try {
+        const res = await fetch(`${API_BASE}/api/moviebox/detail/${encodeURIComponent(mediaId)}`, { signal: ctl.signal });
+        if (res && res.ok) {
+          const data = await res.json();
+          if (applyVersions(data?.movie?.audioVersions)) return;
+        }
+      } catch (e) {}
+      if (cancelled) return;
+      try {
+        if (window.AndroidStreamBridge?.getPort) {
+          const localPort = window.AndroidStreamBridge.getPort();
+          if (localPort > 0) {
+            const cleanSid = String(media?.subjectId || String(mediaId).replace(/^mb_/, ''));
+            if (cleanSid) {
+              const lRes = await fetch(`http://127.0.0.1:${localPort}/editions?subjectId=${encodeURIComponent(cleanSid)}`, { signal: ctl.signal });
+              if (lRes && lRes.ok) {
+                const lData = await lRes.json();
+                applyVersions(lData?.audioVersions);
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    })();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      try { ctl.abort(); } catch (e) {}
+    };
+  }, [isOnlineTitle, mediaId, titleUnavailable, media?.subjectId, media?.dubsEnriched, media?.preferredAudioSubjectId]);
 
   // On TV, when an error or unavailable overlay replaces the video, move focus
   // straight onto Retry / Back (and close stray menus) so the user isn't stuck.
@@ -1478,7 +1551,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
     const isOnline = media.source === 'MovieBox' || String(media.id || '').startsWith('mb_');
     if (isOnline) {
       const qs = new URLSearchParams();
-      const versions = media.audioVersions || [];
+      const versions = onlineAudioVersions;
       let targetSubjectId = media.subjectId || String(media.id || '').replace(/^mb_/, '');
       let targetDetailPath = media.detailPath || '';
 
@@ -1538,7 +1611,7 @@ export default function VideoPlayer({ movie, onClose, isMinimized = false, onMin
 
     const qs = params.toString();
     return `${API_BASE}/api/stream/${media.id}/index.m3u8${qs ? `?${qs}` : ''}`;
-  }, [media.id, media.videoUrl, media.source, media.subjectId, media.detailPath, media.audioVersions, activeSeasonNumber, activeEpisodeNumber, selectedAudioIndex, selectedQuality, streamStart]);
+  }, [media.id, media.videoUrl, media.source, media.subjectId, media.detailPath, onlineAudioVersions, activeSeasonNumber, activeEpisodeNumber, selectedAudioIndex, selectedQuality, streamStart]);
 
   const streamUrl = getStreamUrl();
 
@@ -3150,10 +3223,6 @@ const ISO_LANG_MAP = {
     : '';
 
   const audioTracks = movieDetails?.tracks?.audioTracks || [];
-  // MovieBox dub editions ("[Hindi]" / "(English)") surface through the same
-  // Audio menu as local tracks — each entry is an alternate upstream subject
-  // whose stream the proxy resolves on demand.
-  const onlineAudioVersions = isOnlineTitle ? (media.audioVersions || []) : [];
   const subtitleTracks = movieDetails?.tracks?.subtitleTracks || [];
   const activeSubtitleSrc = activeSubtitle.type === 'embedded'
     ? `${API_BASE}/api/movies/${media.id}/subtitles/${activeSubtitle.index}.vtt`
@@ -3816,25 +3885,30 @@ const ISO_LANG_MAP = {
                     <span>This title is streamed with a single, fixed audio track.</span>
                   </div>
                 ) : onlineAudioVersions.length > 1 ? (
-                  onlineAudioVersions.map((ver, vi) => (
-                    <button
-                      key={ver.subjectId || vi}
-                      className={`menu-option ${(selectedAudioIndex === null ? 0 : selectedAudioIndex) === vi ? 'selected' : ''}`}
-                      onClick={() => {
-                        // Remember the position so the new edition resumes there
-                        const v = videoRef.current;
-                        if (v && v.currentTime > 1) audioResumeRef.current = v.currentTime;
-                        setSelectedAudioIndex(vi === 0 ? null : vi);
-                        setShowAudioMenu(false);
-                        flashToast(`Audio: ${ver.language}`);
-                        restoreMenuTriggerFocus();
-                        triggerShowControls();
-                      }}
-                    >
-                      <span>{ver.language}{vi === 0 ? ' (Default)' : ''}</span>
-                      {(selectedAudioIndex === null ? 0 : selectedAudioIndex) === vi && <Check size={14} className="check-icon" />}
-                    </button>
-                  ))
+                  onlineAudioVersions.map((ver, vi) => {
+                    const defaultIdx = defaultOnlineAudioIndex >= 0 ? defaultOnlineAudioIndex : 0;
+                    const activeOnlineIdx = selectedAudioIndex !== null ? selectedAudioIndex : defaultIdx;
+                    const isCurrent = activeOnlineIdx === vi;
+                    return (
+                      <button
+                        key={ver.subjectId || vi}
+                        className={`menu-option ${isCurrent ? 'selected' : ''}`}
+                        onClick={() => {
+                          // Remember the position so the new edition resumes there
+                          const v = videoRef.current;
+                          if (v && v.currentTime > 1) audioResumeRef.current = v.currentTime;
+                          setSelectedAudioIndex(vi === defaultIdx ? null : vi);
+                          setShowAudioMenu(false);
+                          flashToast(`Audio: ${ver.language}`);
+                          restoreMenuTriggerFocus();
+                          triggerShowControls();
+                        }}
+                      >
+                        <span>{ver.language}{vi === defaultIdx ? ' (Default)' : ''}</span>
+                        {isCurrent && <Check size={14} className="check-icon" />}
+                      </button>
+                    );
+                  })
                 ) : (
                   <>
                     <button

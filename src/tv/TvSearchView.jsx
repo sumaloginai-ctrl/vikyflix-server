@@ -4,7 +4,7 @@ import Poster from '../components/Poster';
 import { API_BASE } from '../config';
 import { formatCleanTitle, getMediaPoster } from '../utils/mediaUtils';
 import { getCardMetaLine, getItemRating, isItemSeries, focusEl } from './tvKeys';
-import { dedupeSectionItems } from '../onlineLibrary';
+import { dedupeSectionItems, parseSearchQuery, matchSearchScore } from '../onlineLibrary';
 
 const KBD_ROWS = [
   ['A', 'B', 'C', 'D', 'E', 'F'],
@@ -91,6 +91,7 @@ export default function TvSearchView({
         item.title,
         (item._genres || item.genres || (item.metadata && item.metadata.genres) || []).join(' '),
         (item._allLanguages || item._languages || []).join(' '),
+        Array.isArray(item.audioVersions) ? item.audioVersions.map((v) => v && v.language).filter(Boolean).join(' ') : '',
         (item.metadata && item.metadata.year) || item.year || ''
       ].join(' ').toLowerCase()
     }));
@@ -98,22 +99,17 @@ export default function TvSearchView({
   }, [movies, series]);
 
   const results = useMemo(() => {
-    const q = debounced.toLowerCase().trim();
-    if (!q) return [];
+    const parsed = parseSearchQuery(debounced);
+    if (!parsed.q) return [];
     const scored = [];
     const seen = new Set();
     for (let i = 0; i < index.length; i++) {
       const e = index[i];
-      if (scored.length >= 96) break;
-      if (e.hay.indexOf(q) < 0) continue;
-      let score = 10;
-      if (e.title === q) score = 100;
-      else if (e.title.indexOf(q) === 0) score = 80;
-      else if (e.title.indexOf(q) >= 0) score = 60;
-      const r = parseFloat(getItemRating(e.item)) || 0;
+      const score = matchSearchScore(e.item, e.title, e.hay, parsed);
+      if (score <= 0) continue;
       const id = String(e.item.subjectId || e.item.id || '');
       if (id) seen.add(id);
-      scored.push({ item: e.item, score: score + Math.min(r, 10) });
+      scored.push({ item: e.item, score });
     }
     for (let j = 0; j < remoteResults.length; j++) {
       const item = remoteResults[j];
@@ -122,12 +118,15 @@ export default function TvSearchView({
       if (id && seen.has(id)) continue;
       if (id) seen.add(id);
       const t = String(item.title || '').toLowerCase();
-      let score = 10;
-      if (t === q) score = 100;
-      else if (t.indexOf(q) === 0) score = 80;
-      else if (t.indexOf(q) >= 0) score = 60;
-      const r = parseFloat(getItemRating(item)) || 0;
-      scored.push({ item, score: score + Math.min(r, 10) });
+      const hay = [
+        t,
+        (item.genres || []).join(' '),
+        (item._allLanguages || item._languages || []).join(' '),
+        Array.isArray(item.audioVersions) ? item.audioVersions.map((v) => v && v.language).filter(Boolean).join(' ') : '',
+        item.year || ''
+      ].join(' ').toLowerCase();
+      const score = matchSearchScore(item, t, hay, parsed) || 10;
+      scored.push({ item, score });
     }
     scored.sort((a, b) => b.score - a.score);
     return dedupeSectionItems(scored.map((x) => x.item)).slice(0, 36);

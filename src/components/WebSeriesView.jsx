@@ -13,7 +13,7 @@ import { useBackHandler } from '../backNav';
 import ShelfRow from './ShelfRow';
 import Poster from './Poster';
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isNewReleaseItem, pickPrimaryGenre, dedupeSectionItems } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem, pickPrimaryGenre, dedupeSectionItems, compareLanguagePriority } from '../onlineLibrary';
 
 const getMediaYear = (s) => {
   if (!s) return 0;
@@ -252,6 +252,10 @@ export default function WebSeriesView({
       .sort((a, b) => {
         switch (sortBy) {
           case 'recent': {
+            if (selectedLanguages.length === 1) {
+              const langDiff = compareLanguagePriority(a, b, selectedLanguages[0]);
+              if (langDiff !== 0) return langDiff;
+            }
             const r = getItemRecency(b) - getItemRecency(a);
             if (r !== 0) return r;
             const ay = getMediaYear(a);

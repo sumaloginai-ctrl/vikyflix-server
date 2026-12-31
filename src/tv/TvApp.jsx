@@ -22,7 +22,7 @@ import TvDetailsView from './TvDetailsView';
 import TvSearchView from './TvSearchView';
 import TvHistoryView from './TvHistoryView';
 import { getTvAction, getItemGenres, getItemLanguages, focusEl } from './tvKeys';
-import { dedupeSectionItems } from '../onlineLibrary';
+import { dedupeSectionItems, sortLanguageItems } from '../onlineLibrary';
 import './tv.css';
 
 const TOP_TABS = ['search', 'home', 'movies', 'series', 'languages', 'watchlist', 'history'];
@@ -215,10 +215,10 @@ export default function TvApp({
   // under Tamil, Telugu, English, Hindi, Malayalam, Kannada, and Korean.
   const languageShelves = useMemo(() => languagesList.map((l) => {
     const target = String(l.name || '').toLowerCase();
-    const allItems = dedupeSectionItems(unifiedCatalog.filter((m) =>
+    const allItems = sortLanguageItems(dedupeSectionItems(unifiedCatalog.filter((m) =>
       getItemLanguages(m).some((x) => x.toLowerCase() === target) ||
       String(m.originalLanguage || '').toLowerCase() === target
-    ));
+    )), l.name);
     return {
       id: 'lang-' + target,
       title: l.label || l.name,

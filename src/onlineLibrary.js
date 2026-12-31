@@ -405,6 +405,8 @@ export function decorateOnlineMovie(m) {
   const cleanDesc = (t) => String(t || '').replace(/\s*\[(?:CAM|HDTS|HD|HINDI|TAMIL|TELUGU|MALAYALAM|KANNADA|ENGLISH|DUBBED|ORIGINAL|ORG)\]/gi, '').trim();
   const displayDescription = cleanDesc(m.description);
 
+  const allLanguages = mergePlayableLanguages(language ? [language] : [], m.audioVersions);
+
   return {
     ...m,
     addedAt: calculatedAddedAt,
@@ -432,7 +434,7 @@ export function decorateOnlineMovie(m) {
     // gives no reliable original language the title claims no language
     // collection instead of a wrong one.
     _languages: language ? [language] : [],
-    _allLanguages: language ? [language] : [],
+    _allLanguages: allLanguages,
     _industry: industry,
     _online: true
   };
@@ -530,4 +532,195 @@ export function isFutureDatedItem(item, toleranceDays = 2) {
   if (!item || !item.releaseDate) return false;
   const relTs = new Date(item.releaseDate).getTime();
   return !isNaN(relTs) && relTs > Date.now() + toleranceDays * 86400000;
+}
+
+export function mergePlayableLanguages(baseLangs, audioVersions) {
+  const out = [];
+  const seen = new Set();
+  const push = (raw) => {
+    if (!raw) return;
+    const clean = String(raw).replace(/\s+(dub|audio)$/i, '').trim();
+    if (
+      !clean ||
+      /^(original(\s+audio)?|dual(\s+audio)?|esla|ptbr|multi\s*audio|vostfr)$/i.test(clean) ||
+      /\bsub(?:bed|s|titles?)?$/i.test(clean)
+    ) {
+      return;
+    }
+    const normalized = normLang(clean) || (clean.charAt(0).toUpperCase() + clean.slice(1));
+    const key = normalized.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(normalized);
+    }
+  };
+  if (Array.isArray(baseLangs)) {
+    for (let i = 0; i < baseLangs.length; i++) push(baseLangs[i]);
+  }
+  if (Array.isArray(audioVersions)) {
+    for (let i = 0; i < audioVersions.length; i++) {
+      push(audioVersions[i] && audioVersions[i].language);
+    }
+  }
+  return out;
+}
+
+const INDIAN_LANGUAGE_SET = new Set([
+  'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'bengali',
+  'punjabi', 'marathi', 'gujarati', 'oriya', 'odia', 'assamese', 'bhojpuri', 'urdu'
+]);
+
+function getLanguageSortTier(item, targetLangLower) {
+  if (!item || isFutureDatedItem(item)) return -1;
+  const isNative =
+    (Array.isArray(item._languages) && item._languages.some((l) => String(l).toLowerCase() === targetLangLower)) ||
+    String(item.originalLanguage || '').toLowerCase() === targetLangLower;
+  if (!INDIAN_LANGUAGE_SET.has(targetLangLower)) return isNative ? 2 : 1;
+  const country = String(item.countryName || '').trim().toLowerCase();
+  const isIndian =
+    country === 'india' ||
+    item._industry === 'Bollywood' ||
+    item._industry === 'South Indian' ||
+    (Array.isArray(item._languages) && item._languages.some((l) => INDIAN_LANGUAGE_SET.has(String(l).toLowerCase()))) ||
+    (Array.isArray(item._genres) && item._genres.some((g) => /^(kollywood|tollywood|bollywood|mollywood|sandalwood)$/i.test(String(g))));
+  return (isNative || isIndian) ? 2 : 1;
+}
+
+/**
+ * Comparator for a single language collection: future-dated junk sinks,
+ * native/Indian titles precede foreign-country dubs, and ties sort by recency
+ * (with native-origin edge on identical timestamps).
+ */
+export function compareLanguagePriority(a, b, langName) {
+  const t = String(langName || '').trim().toLowerCase();
+  if (!t) return getItemRecency(b) - getItemRecency(a);
+  const ta = getLanguageSortTier(a, t);
+  const tb = getLanguageSortTier(b, t);
+  if (ta !== tb) return tb - ta;
+  const recDiff = getItemRecency(b) - getItemRecency(a);
+  if (recDiff !== 0) return recDiff;
+  const na = (
+    (Array.isArray(a._languages) && a._languages.some((l) => String(l).toLowerCase() === t)) ||
+    String(a.originalLanguage || '').toLowerCase() === t
+  ) ? 1 : 0;
+  const nb = (
+    (Array.isArray(b._languages) && b._languages.some((l) => String(l).toLowerCase() === t)) ||
+    String(b.originalLanguage || '').toLowerCase() === t
+  ) ? 1 : 0;
+  return nb - na;
+}
+
+export function sortLanguageItems(items, langName) {
+  if (!Array.isArray(items) || items.length <= 1 || !langName) return items || [];
+  return items.slice().sort((a, b) => compareLanguagePriority(a, b, langName));
+}
+
+function commonPrefixLength(a, b) {
+  const max = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < max && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return i;
+}
+
+function withinOneEditDistance(a, b) {
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < la && j < lb) {
+    if (a.charCodeAt(i) === b.charCodeAt(j)) {
+      i++;
+      j++;
+    } else {
+      edits++;
+      if (edits > 1) return false;
+      if (la > lb) i++;
+      else if (lb > la) j++;
+      else { i++; j++; }
+    }
+  }
+  if (i < la || j < lb) edits++;
+  return edits <= 1;
+}
+
+function searchWordMatchesToken(word, tok) {
+  if (!word || !tok) return false;
+  if (word === tok) return true;
+  if (tok.length >= 3 && word.indexOf(tok) === 0) return true;
+  if (tok.length >= 4 && word.indexOf(tok) >= 0) return true;
+  if (tok.length >= 4 && word.length >= 4 && withinOneEditDistance(tok, word)) return true;
+  if (tok.length >= 5 && word.length >= 5 && Math.abs(tok.length - word.length) <= 3) {
+    const pfx = commonPrefixLength(tok, word);
+    const minReq = Math.max(5, Math.ceil(Math.min(tok.length, word.length) * 0.65));
+    if (pfx >= minReq) return true;
+  }
+  return false;
+}
+
+export function parseSearchQuery(rawQuery) {
+  const q = String(rawQuery || '').toLowerCase().trim();
+  const tokens = q ? q.split(/[^a-z0-9]+/).filter(Boolean) : [];
+  const anchors = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.length >= 3) {
+      anchors.push(t.slice(0, 3));
+      if (t.length >= 6) anchors.push(t.slice(-3));
+    } else if (t.length >= 2) {
+      anchors.push(t);
+    }
+  }
+  return { q, tokens, anchors };
+}
+
+/**
+ * Shared relevance score across Web and TV search modals: supports exact/prefix
+ * /substring matches, multi-word + prefix/1-edit typo tolerance ("Aakasala oka
+ * tara" -> "Aakasamlo Oka Tara"), and breaks equal scores toward complete
+ * multi-audio cards so dedupe keeps all dubbed editions (e.g. Tamil).
+ */
+export function matchSearchScore(item, titleLower, hayLower, queryOrParsed) {
+  const parsed = typeof queryOrParsed === 'string' ? parseSearchQuery(queryOrParsed) : queryOrParsed;
+  const q = parsed && parsed.q ? parsed.q : '';
+  if (!q) return 0;
+  const tokens = parsed.tokens || [];
+  let base = 0;
+
+  if (hayLower.indexOf(q) >= 0) {
+    if (titleLower === q) base = 100;
+    else if (titleLower.indexOf(q) === 0) base = 80;
+    else if (titleLower.indexOf(q) >= 0) base = 60;
+    else base = 12;
+  } else {
+    const anchors = parsed.anchors || [];
+    const hasAnchor = !anchors.length || anchors.some((a) => hayLower.indexOf(a) >= 0);
+    if (hasAnchor && tokens.length === 1 && q.length >= 4) {
+      const titleWords = titleLower.split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+      if (titleWords.some((w) => searchWordMatchesToken(w, q))) base = 40;
+    } else if (hasAnchor && tokens.length >= 2) {
+      const titleWords = titleLower.split(/[^a-z0-9]+/).filter(Boolean);
+      const hayWords = hayLower.split(/[^a-z0-9]+/).filter(Boolean);
+      let matched = 0;
+      let titleHits = 0;
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (titleWords.some((w) => searchWordMatchesToken(w, tok))) {
+          matched++;
+          titleHits++;
+        } else if (hayWords.some((w) => w === tok || (tok.length >= 4 && w.indexOf(tok) === 0))) {
+          matched++;
+        }
+      }
+      if (matched === tokens.length && titleHits >= 1) {
+        base = 45 + Math.round((titleHits / tokens.length) * 20);
+      }
+    }
+  }
+
+  if (base <= 0) return 0;
+  const rating = parseFloat((item && item.metadata && item.metadata.rating) || (item && item.rating)) || 0;
+  const avLen = item && Array.isArray(item.audioVersions) ? Math.min(item.audioVersions.length, 8) : 0;
+  return base + Math.min(rating, 9.9) + avLen * 0.12;
 }

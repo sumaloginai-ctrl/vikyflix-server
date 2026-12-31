@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 import { getMediaPoster, formatCleanTitle } from '../utils/mediaUtils';
-import { getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, pickPrimaryGenre, dedupeSectionItems } from '../onlineLibrary';
+import { getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, pickPrimaryGenre, dedupeSectionItems, compareLanguagePriority } from '../onlineLibrary';
 import '../styles/catalog.css';
 
 const getMediaYear = (m) => {
@@ -402,6 +402,10 @@ export default function AllMoviesView({
       .sort((a, b) => {
         switch (sortBy) {
           case 'recent': {
+            if (selectedLanguages.length === 1) {
+              const langDiff = compareLanguagePriority(a, b, selectedLanguages[0]);
+              if (langDiff !== 0) return langDiff;
+            }
             // "Latest Releases" should rank by when a title actually entered
             // the catalog, not by its printed year.
             const r = getItemRecency(b) - getItemRecency(a);

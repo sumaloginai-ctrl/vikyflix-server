@@ -30,7 +30,7 @@ import AppUpdateModal from './components/AppUpdateModal';
 import CwSyncModal from './components/CwSyncModal';
 import NotificationsPanel from './components/NotificationsPanel';
 import VikyFlixLogo from './components/VikyFlixLogo';
-import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, normalizedSectionTitle, dedupeSectionItems, mapCatalogGenres, scanPolicyKeywords, orderGenresForDisplay, pickPrimaryGenre } from './onlineLibrary';
+import { decorateOnlineMovie, getItemRecency, isNewReleaseItem, isRecentlyAddedItem, isFutureDatedItem, isHolidayItem, cleanCatalogTitle, normalizedSectionTitle, dedupeSectionItems, mapCatalogGenres, scanPolicyKeywords, orderGenresForDisplay, pickPrimaryGenre, mergePlayableLanguages, sortLanguageItems } from './onlineLibrary';
 import { reportFailure, getSupportCode } from './telemetry.js';
 import {
   Film,
@@ -255,6 +255,7 @@ function dedupeCatalogItems(items) {
       if (!kept.audioVersions || mergedAv.length >= (kept.audioVersions?.length || 0)) {
         kept.audioVersions = mergedAv;
       }
+      kept._allLanguages = mergePlayableLanguages(kept._allLanguages || kept._languages, kept.audioVersions);
     }
     result.push(kept);
   }
@@ -2661,7 +2662,7 @@ function _isExcludedItemImpl(t) {
             {/* Preview shelves per language — drawn from the merged catalog */}
             <div className="cine-shelves-container">
               {LANGUAGE_CARDS.map((lang) => {
-                const langMovies = dedupeSectionItems(allCatalogMovies.filter(m => (m._allLanguages || m._languages || []).includes(lang.name))).slice(0, 8);
+                const langMovies = sortLanguageItems(dedupeSectionItems(allCatalogMovies.filter(m => (m._allLanguages || m._languages || []).includes(lang.name))), lang.name).slice(0, 8);
                 if (langMovies.length === 0) return null;
                 return (
                   <ShelfRow

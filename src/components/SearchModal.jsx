@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Search, X, Film, Tv, Play, Star, Clock, CornerDownLeft } from 'lucide-react';
 import { formatCleanTitle } from '../utils/mediaUtils';
-import { dedupeSectionItems } from '../onlineLibrary';
+import { dedupeSectionItems, parseSearchQuery, matchSearchScore } from '../onlineLibrary';
 import Poster from './Poster';
 
 import '../styles/search.css';
@@ -111,6 +111,7 @@ export default function SearchModal({
       m.title,
       (m._genres || m.metadata?.genres || []).join(' '),
       ((m._allLanguages || m._languages) || []).join(' '),
+      Array.isArray(m.audioVersions) ? m.audioVersions.map(v => v && v.language).filter(Boolean).join(' ') : '',
       m.metadata?.year || m.year || '',
       m.metadata?.stars || '',
       m.metadata?.summary || ''
@@ -122,7 +123,8 @@ export default function SearchModal({
     hay: [
       s.title,
       (s._genres || s.metadata?.genres || []).join(' '),
-      (s._languages || []).join(' '),
+      ((s._allLanguages || s._languages) || []).join(' '),
+      Array.isArray(s.audioVersions) ? s.audioVersions.map(v => v && v.language).filter(Boolean).join(' ') : '',
       s.metadata?.year || s.year || '',
       s.metadata?.stars || '',
       s.metadata?.summary || ''
@@ -130,61 +132,23 @@ export default function SearchModal({
   })), [series]);
 
   const results = useMemo(() => {
-    const q = debouncedQuery.toLowerCase().trim();
-    if (!q) return [];
+    const parsed = parseSearchQuery(debouncedQuery);
+    if (!parsed.q) return [];
 
-    // Relevance scoring: exact title > title prefix > title substring >
-    // genre/language/actor/other fields. Ties break by rating then year,
-    // and movies and series interleave instead of series-first dumping.
+    // Relevance scoring via shared helper: exact > prefix > substring >
+    // multi-word/spelling fuzzy ("Aakasala oka tara" -> "Aakasamlo Oka Tara"),
+    // breaking ties toward complete multi-audio cards.
     const scored = [];
     const collect = (index, mediaType) => {
       for (const e of index) {
-        if (scored.length >= 120) break; // perf cap; slice to 40 below
-        if (!e.hay.includes(q)) continue;
-        let score = 15; // matched somewhere in the haystack
-        if (e.title === q) score = 100;
-        else if (e.title.startsWith(q)) score = 80;
-        else if (e.title.includes(q)) score = 60;
-        const rating = parseFloat(e.item.metadata?.rating || e.item.rating) || 0;
+        const score = matchSearchScore(e.item, e.title, e.hay, parsed);
+        if (score <= 0) continue;
         const year = parseInt(e.item.metadata?.year || e.item.year, 10) || 0;
-        scored.push({ entry: e, mediaType, score: score + Math.min(rating, 10), year });
+        scored.push({ entry: e, mediaType, score, year });
       }
     };
     collect(seriesIndex, 'series');
     collect(movieIndex, 'movie');
-
-    // Typo tolerance: when the exact pass finds almost nothing, retry with
-    // a one-character edit distance against individual title words.
-    if (scored.length < 3 && q.length >= 4) {
-      const lev = (a, b) => {
-        if (Math.abs(a.length - b.length) > 1) return 99;
-        const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-        for (let j = 0; j <= b.length; j++) dp[0][j] = j;
-        for (let i = 1; i <= a.length; i++) {
-          for (let j = 1; j <= b.length; j++) {
-            dp[i][j] = Math.min(
-              dp[i - 1][j] + 1,
-              dp[i][j - 1] + 1,
-              dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
-            );
-          }
-        }
-        return dp[a.length][b.length];
-      };
-      const fuzzy = (index, mediaType) => {
-        for (const e of index) {
-          if (scored.length >= 40) break;
-          const words = e.title.split(/[^a-z0-9]+/).filter(w => w.length >= 4);
-          if (!words.some(w => lev(q, w) <= 1)) continue;
-          if (scored.some(x => x.entry === e)) continue;
-          const rating = parseFloat(e.item.metadata?.rating || e.item.rating) || 0;
-          const year = parseInt(e.item.metadata?.year || e.item.year, 10) || 0;
-          scored.push({ entry: e, mediaType, score: 40 + Math.min(rating, 10), year });
-        }
-      };
-      fuzzy(seriesIndex, 'series');
-      fuzzy(movieIndex, 'movie');
-    }
 
     scored.sort((a, b) => (b.score - a.score) || (b.year - a.year));
     return dedupeSectionItems(scored.map(x => ({ ...x.entry.item, _mediaType: x.mediaType }))).slice(0, 40);
