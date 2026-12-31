@@ -1894,6 +1894,116 @@ async function findMovieBoxItem(id) {
   return { movie: findItemById(catalog, id) };
 }
 
+let editionIndex = null;
+let editionIndexFor = null;
+
+function editionIndexForMovies(movies) {
+  if (editionIndex && editionIndexFor === movies) return editionIndex;
+  const map = new Map();
+  for (let i = 0; i < movies.length; i++) {
+    const m = movies[i];
+    if (!m || !Array.isArray(m.audioVersions)) continue;
+    for (let j = 0; j < m.audioVersions.length; j++) {
+      const av = m.audioVersions[j];
+      const sid = av && av.subjectId ? String(av.subjectId).replace(/^mb_/, '') : '';
+      if (sid && !map.has(sid)) map.set(sid, i);
+    }
+  }
+  editionIndex = map;
+  editionIndexFor = movies;
+  return map;
+}
+
+function findItemWithEditionFallback(catalog, id) {
+  const direct = findItemById(catalog, id);
+  if (direct) return { movie: direct, preferredAudioSubjectId: null };
+  const movies = Array.isArray(catalog && catalog.movies) ? catalog.movies : null;
+  const cleanId = String(id === undefined || id === null ? '' : id).replace(/^mb_/, '').trim();
+  if (!movies || !movies.length || !cleanId) return { movie: null, preferredAudioSubjectId: null };
+  const edMap = editionIndexForMovies(movies);
+  const pos = edMap.get(cleanId);
+  if (pos !== undefined && movies[pos]) {
+    return { movie: movies[pos], preferredAudioSubjectId: cleanId };
+  }
+  return { movie: null, preferredAudioSubjectId: null };
+}
+
+function buildDubEditions(dubs, skipSubjectId) {
+  if (!Array.isArray(dubs)) return [];
+  const skip = skipSubjectId ? String(skipSubjectId) : '';
+  const editions = [];
+  const seen = new Set(skip ? [skip] : []);
+  for (const dub of dubs) {
+    const sid = String((dub && dub.subjectId) || '');
+    if (!sid || seen.has(sid) || !dub.detailPath) continue;
+    seen.add(sid);
+    const code = String(dub.lanCode || '').toLowerCase();
+    const langName = DUB_CODE_LANGS[code]
+      || AUDIO_LANGS[code]
+      || (dub.lanName ? String(dub.lanName).replace(/\s+(dub|audio)$/i, '').trim() : '')
+      || 'Original';
+    editions.push({ subjectId: sid, language: langName, detailPath: dub.detailPath });
+  }
+  return editions;
+}
+
+async function findMovieBoxItemWithEditions(id) {
+  const catalog = await fetchMovieBoxCatalog();
+  const hit = findItemWithEditionFallback(catalog, id);
+  if (hit.movie) {
+    if (!hit.movie.dubsEnriched || (!hit.movie.originalLanguage && !hit.movie.originalLanguageChecked)) {
+      await enrichCardEditions(hit.movie);
+    }
+    return hit;
+  }
+
+  const cleanId = String(id === undefined || id === null ? '' : id).replace(/^mb_/, '').trim();
+  if (!/^\d+$/.test(cleanId)) return { movie: null, preferredAudioSubjectId: null };
+
+  try {
+    const detail = await Promise.race([
+      bffFetch(`https://h5-api.aoneroom.com/wefeed-h5api-bff/detail?subjectId=${encodeURIComponent(cleanId)}`).catch(() => null),
+      new Promise(resolve => setTimeout(() => resolve(null), 3500))
+    ]);
+    const subj = detail && detail.data && detail.data.subject;
+    if (!subj || !subj.title) return { movie: null, preferredAudioSubjectId: null };
+    const dubs = Array.isArray(subj.dubs) ? subj.dubs : [];
+
+    for (const d of dubs) {
+      const sid = d && d.subjectId ? String(d.subjectId) : '';
+      if (!sid) continue;
+      const aliasHit = findItemWithEditionFallback(catalog, sid);
+      if (aliasHit.movie) {
+        if (!isAllowedCatalogItem(aliasHit.movie)) return { movie: null, preferredAudioSubjectId: null };
+        const host = aliasHit.movie;
+        const fresh = buildDubEditions(dubs, null);
+        if (fresh.length) {
+          const existing = host.audioVersions || [];
+          const known = new Set(existing.map(a => String(a && a.subjectId)));
+          const additions = fresh.filter(e => !known.has(e.subjectId));
+          if (additions.length) host.audioVersions = [...existing, ...additions];
+        }
+        stampOriginalLanguage(host, dubs);
+        host.originalLanguageChecked = true;
+        host.dubsEnriched = true;
+        return { movie: host, preferredAudioSubjectId: cleanId };
+      }
+    }
+
+    const mapped = mapItem(subj);
+    if (!mapped || !isAllowedCatalogItem(mapped)) return { movie: null, preferredAudioSubjectId: null };
+    stampOriginalLanguage(mapped, dubs);
+    mapped.originalLanguageChecked = true;
+    const editions = buildDubEditions(dubs, null);
+    if (editions.length > 1) mapped.audioVersions = editions;
+    mapped.dubsEnriched = true;
+    if (!isAllowedCatalogItem(mapped)) return { movie: null, preferredAudioSubjectId: null };
+    return { movie: mapped, preferredAudioSubjectId: cleanId };
+  } catch (e) {
+    return { movie: null, preferredAudioSubjectId: null };
+  }
+}
+
 function getMovieBoxCatalogSnapshot() {
   return Array.isArray(inMemoryCache?.movies) ? inMemoryCache.movies : null;
 }
@@ -2132,11 +2242,88 @@ async function resolveMovieBoxStream(subjectId, detailPath, se = null, ep = null
   return entry;
 }
 
+function commonPrefixLength(a, b) {
+  const max = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < max && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return i;
+}
+
+function withinOneEditDistance(a, b) {
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < la && j < lb) {
+    if (a.charCodeAt(i) === b.charCodeAt(j)) {
+      i++;
+      j++;
+    } else {
+      edits++;
+      if (edits > 1) return false;
+      if (la > lb) i++;
+      else if (lb > la) j++;
+      else { i++; j++; }
+    }
+  }
+  if (i < la || j < lb) edits++;
+  return edits <= 1;
+}
+
+function searchWordMatchesToken(word, tok) {
+  if (!word || !tok) return false;
+  if (word === tok) return true;
+  if (tok.length >= 3 && word.indexOf(tok) === 0) return true;
+  if (tok.length >= 4 && word.indexOf(tok) >= 0) return true;
+  if (tok.length >= 4 && word.length >= 4 && withinOneEditDistance(tok, word)) return true;
+  if (tok.length >= 5 && word.length >= 5 && Math.abs(tok.length - word.length) <= 3) {
+    const pfx = commonPrefixLength(tok, word);
+    const minReq = Math.max(5, Math.ceil(Math.min(tok.length, word.length) * 0.65));
+    if (pfx >= minReq) return true;
+  }
+  return false;
+}
+
+function markSearchItemSeen(item, seen) {
+  if (!item) return;
+  if (item.id) seen.add(String(item.id));
+  if (item.subjectId) {
+    const sid = String(item.subjectId).replace(/^mb_/, '');
+    if (sid) { seen.add(sid); seen.add(`mb_${sid}`); }
+  }
+  if (Array.isArray(item.audioVersions)) {
+    for (let i = 0; i < item.audioVersions.length; i++) {
+      const av = item.audioVersions[i];
+      const sid = av && av.subjectId ? String(av.subjectId).replace(/^mb_/, '') : '';
+      if (sid) { seen.add(sid); seen.add(`mb_${sid}`); }
+    }
+  }
+}
+
+function resolveToCanonicalCatalogCard(item, catalog) {
+  if (!item || !catalog) return item;
+  const direct = findItemWithEditionFallback(catalog, item.subjectId || item.id);
+  if (direct.movie && isAllowedCatalogItem(direct.movie)) return direct.movie;
+  if (Array.isArray(item.audioVersions)) {
+    for (let i = 0; i < item.audioVersions.length; i++) {
+      const av = item.audioVersions[i];
+      if (!av || !av.subjectId) continue;
+      const alt = findItemWithEditionFallback(catalog, av.subjectId);
+      if (alt.movie && isAllowedCatalogItem(alt.movie)) return alt.movie;
+    }
+  }
+  return item;
+}
+
 async function searchMovieBox(keyword) {
   if (!keyword || !keyword.trim()) return [];
   const q = keyword.toLowerCase().trim();
+  const qTokens = q.split(/[^a-z0-9]+/).filter(Boolean);
   const seen = new Set();
   const merged = [];
+  const catalog = await fetchMovieBoxCatalog();
 
   // 1. Live MovieBox source search — query mzfi.me (PLAY_HOST) FIRST because
   // moviebox.ac returns empty/stripped search results for major titles like
@@ -2168,35 +2355,105 @@ async function searchMovieBox(keyword) {
     const results = items
       .map(mapItem)
       .filter(m => m && [1, 2].includes(m.subjectType) && isAllowedCatalogItem(m));
+    const liveMerged = [];
     for (const r of mergeDubVersions(results)) {
-      const id = String(r.subjectId || r.id || '');
-      if (id && !seen.has(id)) {
-        seen.add(id);
-        merged.push(r);
+      const upgraded = resolveToCanonicalCatalogCard(r, catalog);
+      const id = String((upgraded && (upgraded.subjectId || upgraded.id)) || '');
+      if (id && !seen.has(id) && !seen.has(`mb_${id.replace(/^mb_/, '')}`)) {
+        markSearchItemSeen(upgraded, seen);
+        liveMerged.push(upgraded);
       }
     }
+    // Enrich top uncached live hits (bounded 1.5s) so newly harvested live
+    // titles carry complete audioVersions (e.g. Tamil dub) immediately.
+    const toEnrich = liveMerged.filter(c => c && !c.dubsEnriched).slice(0, 4);
+    if (toEnrich.length) {
+      await Promise.race([
+        Promise.all(toEnrich.map(c => enrichCardEditions(c).catch(() => c))),
+        new Promise(resolve => setTimeout(resolve, 1500))
+      ]);
+      for (const c of toEnrich) markSearchItemSeen(c, seen);
+    }
+    merged.push(...liveMerged);
   } catch (e) {
     console.warn('[MovieBox] API search error:', e.message);
   }
 
   // 2. Also include matching rows from our clean 80k+ local catalog cache so
-  // TV/clients find every allowed library title even when upstream misses it.
-  const catalog = await fetchMovieBoxCatalog();
-  let localAdded = 0;
-  for (const m of (catalog.movies || [])) {
-    if (localAdded >= 60) break;
+  // TV/clients find every allowed library title even when upstream misses it
+  // or a spelling variant like "Aakasala oka tara" is queried.
+  const canFuzzy = qTokens.length >= 2 || q.length >= 5;
+  const localHits = [];
+  const movies = catalog.movies || [];
+  for (let i = 0; i < movies.length; i++) {
+    const m = movies[i];
     if (!m || !isAllowedCatalogItem(m)) continue;
-    const id = String(m.subjectId || m.id || '');
-    if (id && seen.has(id)) continue;
-    const hit =
-      String(m.title || '').toLowerCase().includes(q) ||
-      (Array.isArray(m.genres) && m.genres.some(g => String(g).toLowerCase().includes(q))) ||
-      (m.year && String(m.year).includes(q));
-    if (hit) {
-      if (id) seen.add(id);
-      merged.push(m);
-      localAdded++;
+    const rawSid = String(m.subjectId || '').replace(/^mb_/, '');
+    if ((m.id && seen.has(String(m.id))) || (rawSid && seen.has(rawSid))) continue;
+
+    const titleLower = String(m.title || '').toLowerCase();
+    let score = 0;
+    if (titleLower === q) score = 100;
+    else if (titleLower.indexOf(q) === 0) score = 85;
+    else if (titleLower.indexOf(q) >= 0) score = 70;
+    else if (
+      (Array.isArray(m.genres) && m.genres.some(g => String(g).toLowerCase().indexOf(q) >= 0)) ||
+      (m.year && String(m.year).indexOf(q) >= 0) ||
+      (m.originalLanguage && String(m.originalLanguage).toLowerCase() === q)
+    ) {
+      score = 20;
+    } else if (canFuzzy) {
+      const cleanWords = titleLower.replace(/[\[\(][^\]\)]{1,32}[\]\)]/g, ' ').split(/[^a-z0-9]+/).filter(Boolean);
+      const rawWords = titleLower.split(/[^a-z0-9]+/).filter(Boolean);
+      const extraLangs = [];
+      if (m.originalLanguage) extraLangs.push(String(m.originalLanguage).toLowerCase());
+      if (Array.isArray(m.audioVersions)) {
+        for (let k = 0; k < m.audioVersions.length; k++) {
+          const l = m.audioVersions[k] && m.audioVersions[k].language;
+          if (l) extraLangs.push(String(l).toLowerCase());
+        }
+      }
+      if (qTokens.length === 1) {
+        if (cleanWords.some(w => searchWordMatchesToken(w, qTokens[0]))) {
+          score = 48;
+        }
+      } else {
+        let matched = 0;
+        let titleHits = 0;
+        for (let t = 0; t < qTokens.length; t++) {
+          const tok = qTokens[t];
+          if (cleanWords.some(w => searchWordMatchesToken(w, tok)) || rawWords.some(w => w === tok)) {
+            matched++;
+            titleHits++;
+          } else if (extraLangs.some(l => l === tok || (tok.length >= 4 && l.indexOf(tok) === 0))) {
+            matched++;
+          }
+        }
+        if (matched === qTokens.length && titleHits >= 1) {
+          score = 55 + Math.round((titleHits / qTokens.length) * 20);
+        }
+      }
     }
+
+    if (score > 0) {
+      localHits.push({
+        item: m,
+        score,
+        avLen: Array.isArray(m.audioVersions) ? m.audioVersions.length : 0,
+        rating: parseFloat(m.rating) || 0
+      });
+    }
+  }
+
+  localHits.sort((a, b) => (b.score - a.score) || (b.avLen - a.avLen) || (b.rating - a.rating));
+  let localAdded = 0;
+  for (let i = 0; i < localHits.length && localAdded < 60; i++) {
+    const m = localHits[i].item;
+    const rawSid = String(m.subjectId || '').replace(/^mb_/, '');
+    if ((m.id && seen.has(String(m.id))) || (rawSid && seen.has(rawSid))) continue;
+    markSearchItemSeen(m, seen);
+    merged.push(m);
+    localAdded++;
   }
   return merged;
 }
@@ -2404,6 +2661,7 @@ module.exports = {
   refreshLatestFeed,
   sortCatalogByRecency,
   findMovieBoxItem,
+  findMovieBoxItemWithEditions,
   searchMovieBox,
   matchMovieBoxMetadata,
   resolveMovieBoxStream,

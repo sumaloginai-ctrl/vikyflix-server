@@ -13,7 +13,7 @@ require('dotenv').config();
 
 const { pruneCache } = require('./transcoder');
 const { searchOnlineSubtitles, downloadAndConvertSubtitle, srtToVtt, isPrivateHost, writeSubtitleFile } = require('./subtitles');
-const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, harvestLatestAndRatedSlices, harvestYearSlices, findMovieBoxItem, searchMovieBox, resolveMovieBoxStream, getPlayHeaders, refreshDynamicPlayHeaders, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta, bffFetch } = require('./moviebox');
+const { fetchMovieBoxCatalog, refreshLatestReleases, refreshLatestFeed, deepHarvestCountries, harvestLatestAndRatedSlices, harvestYearSlices, findMovieBoxItem, findMovieBoxItemWithEditions, searchMovieBox, resolveMovieBoxStream, getPlayHeaders, refreshDynamicPlayHeaders, invalidateStreamCache, peekMovieBoxStream, fetchSeriesSeasons, enrichCardEditions, enrichEditionSweep, getMovieBoxCatalogSnapshot, getMovieBoxCatalogMeta, bffFetch } = require('./moviebox');
 const telemetry = require('./telemetry');
 const activity = require('./activity');
 const push = require('./push');
@@ -469,16 +469,16 @@ app.get('/api/app/version', async (req, res) => {
   const found = await findApkFile(apkNames);
   const apk = found ? await describeApk(found.apkPath) : null;
   res.json({
-    versionCode: 142,
-    versionName: '2.14.15',
+    versionCode: 143,
+    versionName: '2.14.16',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.15 — Restored playback after upstream MovieBox seep=all enforcement and sped up Android/TV stream startup with concurrent play-host racing.'
-      : 'MovieFlix 2.14.15 — Restored playback after upstream MovieBox seep=all enforcement and sped up Android/TV stream startup with concurrent play-host racing.'
+      ? 'MovieFlix TV 2.14.16 — Fixed Tamil audio visibility across Search, Languages and Player Audio Edition (including misspelled titles and older cards).'
+      : 'MovieFlix 2.14.16 — Fixed Tamil audio visibility across Search, Languages and Player Audio Edition (including misspelled titles and older cards).'
   });
 });
 
@@ -1136,9 +1136,9 @@ app.post('/api/moviebox/harvest', requireAdmin, (req, res) => {
 
 app.get('/api/moviebox/detail/:id', async (req, res) => {
   try {
-    const { movie } = await findMovieBoxItem(req.params.id);
+    const { movie, preferredAudioSubjectId } = await findMovieBoxItemWithEditions(req.params.id);
     if (!movie) return res.status(404).json({ error: 'MovieBox movie not found' });
-    res.json({ movie });
+    res.json(preferredAudioSubjectId ? { movie, preferredAudioSubjectId } : { movie });
   } catch (err) {
     res.status(500).json({ error: 'Detail fetch failed', message: err.message });
   }
