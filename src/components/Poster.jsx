@@ -196,6 +196,7 @@ function Poster({
           src={previewSrc}
           alt=""
           aria-hidden="true"
+          role="presentation"
           className={`vf-poster-img ${imgClassName} is-ready vf-poster-preview`}
           style={{ position: 'absolute', inset: 0 }}
           decoding="async"
