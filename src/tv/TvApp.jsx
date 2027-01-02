@@ -135,12 +135,17 @@ export default function TvApp({
   const homeShelves = useMemo(() => {
     const out = [];
     const indianRe = /hindi|tamil|telugu|malayalam|kannada|punjabi|gujarati|marathi|bengali/i;
-    if (continueWatchingList.length) {
+    // Owner-mandated TV Home order: Top 10 1st -> New Releases 2nd ->
+    // Movies in Tamil 3rd -> remaining categories (Continue Watching,
+    // Indian Cinema, Genre rows, Recently Added, Holiday Picks).
+    if (top10Movies.length) {
       out.push({
-        id: 'continue',
-        title: 'Continue Watching',
-        items: dedupeSectionItems(continueWatchingList).slice(0, 14),
-        isContinue: true
+        id: 'top10',
+        title: 'Top 10 on MovieFlix',
+        items: dedupeSectionItems(top10Movies),
+        fullItems: dedupeSectionItems(top10Movies.concat(allCatalogMovies)).slice(0, 120),
+        isTop10: true,
+        onSeeAll: true
       });
     }
     if (freshReleasesShelf.length) {
@@ -148,18 +153,29 @@ export default function TvApp({
         id: 'new',
         title: 'New Releases',
         items: dedupeSectionItems(freshReleasesShelf),
-        fullItems: dedupeSectionItems(unifiedCatalog).slice(0, 180),
+        fullItems: dedupeSectionItems(freshReleasesShelf.concat(unifiedCatalog)).slice(0, 180),
         onSeeAll: true
       });
     }
-    if (top10Movies.length) {
+    const tamilMoviesAll = sortLanguageItems(dedupeSectionItems(allCatalogMovies.filter((m) =>
+      getItemLanguages(m).some((x) => x.toLowerCase() === 'tamil') ||
+      String(m.originalLanguage || '').toLowerCase() === 'tamil'
+    )), 'Tamil');
+    if (tamilMoviesAll.length) {
       out.push({
-        id: 'top10',
-        title: 'Top 10 on MovieFlix',
-        items: dedupeSectionItems(top10Movies),
-        fullItems: dedupeSectionItems(allCatalogMovies).slice(0, 120),
-        isTop10: true,
+        id: 'tamil',
+        title: 'Movies in Tamil',
+        items: tamilMoviesAll.slice(0, 12),
+        fullItems: tamilMoviesAll.slice(0, 240),
         onSeeAll: true
+      });
+    }
+    if (continueWatchingList.length) {
+      out.push({
+        id: 'continue',
+        title: 'Continue Watching',
+        items: dedupeSectionItems(continueWatchingList).slice(0, 14),
+        isContinue: true
       });
     }
     if (indianMoviesShelf.length) {
@@ -584,7 +600,7 @@ export default function TvApp({
       <TvHome
         key="tab-home"
         shelves={homeShelves}
-        heroFallback={heroSpotlightMovies[0] || allCatalogMovies[0] || null}
+        heroFallback={(homeShelves[0] && homeShelves[0].items[0]) || heroSpotlightMovies[0] || allCatalogMovies[0] || null}
         isActive={viewActive}
         initialFocus={tabFocusMap.home || null}
         onOpenDetails={(item, f) => openDetails(item, f)}

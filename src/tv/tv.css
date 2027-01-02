@@ -1438,3 +1438,53 @@ html.tv-app-shell .pro-player-root .floating-menu .sub-action-pill:focus {
   outline-offset: -1px !important;
   box-shadow: none !important;
 }
+
+/* Compact TV viewports (720p / 2x-scaled 1080p WebViews at 960x540):
+   ensure top stage title + buttons + complete Row 0 cards fit with zero
+   top clipping or collapsed vertical rhythm. */
+@media (max-height: 640px), (max-width: 1120px) {
+  :root {
+    --tvx-pad-x: 28px;
+    --tvx-pad-y: 18px;
+  }
+
+  .tvx-stage {
+    height: clamp(195px, 37vh, 250px);
+    min-height: 195px;
+  }
+
+  .tvx-stage-content {
+    padding: 12px var(--tvx-pad-x) 10px;
+    gap: 5px;
+  }
+
+  .tvx-stage-title {
+    font-size: clamp(1.35rem, 2.5vw, 1.85rem);
+  }
+
+  .tvx-stage-synopsis {
+    display: none;
+  }
+
+  .tvx-shelves {
+    padding: 4px 0 36px;
+    gap: 14px;
+  }
+
+  .tvx-rail-track {
+    gap: 12px;
+    padding: 10px var(--tvx-pad-x) 12px;
+  }
+
+  .tvx-card {
+    flex: 0 0 clamp(118px, 12.2vw, 152px);
+    width: clamp(118px, 12.2vw, 152px);
+    gap: 5px;
+  }
+
+  .tvx-seeall-tile {
+    flex: 0 0 clamp(118px, 12.2vw, 152px);
+    width: clamp(118px, 12.2vw, 152px);
+    height: clamp(177px, 18.3vw, 228px);
+  }
+}

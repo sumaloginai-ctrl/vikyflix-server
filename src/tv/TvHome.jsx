@@ -60,9 +60,10 @@ export default function TvHome({
       window.scrollTo({ top: 0, behavior: 'auto' });
       focusEl(heroBtnRefs.current[heroCol]);
     } else if (clampedRow === 0) {
-      // Keep the full preview stage visible at the top on boot & row 0 (no 720p title clipping!)
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      // Horizontal align card 0:col first, then lock vertical scroll to 0 so
+      // the top stage title & buttons stay 100% unclipped across TV DPI modes.
       focusEl(itemRefs.current['0:' + clampedCol], { block: 'nearest', inline: 'center' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     } else {
       const key = clampedRow + ':' + clampedCol;
       focusEl(itemRefs.current[key], { block: 'center', inline: 'center' });
@@ -259,7 +260,7 @@ export default function TvHome({
                 const meta = shelf.isContinue && item.watchPct != null
                   ? item.watchPct + '% watched'
                   : getCardMetaLine(item);
-                const shouldEager = rIdx <= 1 && cIdx < 8;
+                const shouldEager = rIdx === 0 || (rIdx === 1 && cIdx < 8);
                 return (
                   <button
                     key={shelf.id + ':' + (item.id || cIdx)}
