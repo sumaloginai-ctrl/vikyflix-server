@@ -469,16 +469,16 @@ app.get('/api/app/version', async (req, res) => {
   const found = await findApkFile(apkNames);
   const apk = found ? await describeApk(found.apkPath) : null;
   res.json({
-    versionCode: 143,
-    versionName: '2.14.16',
+    versionCode: 144,
+    versionName: '2.14.17',
     packageName: isTv ? 'uk.vikyflix.tv' : 'uk.vikyflix.app',
     apkUrl: isTv ? 'https://vikyflix.uk/download/tv' : 'https://vikyflix.uk/download',
     apkSha256: apk ? apk.sha256 : null,
     fileSize: apk ? apk.size : 5501048,
     releaseDate: apk && apk.mtime ? apk.mtime.toISOString() : new Date().toISOString(),
     releaseNotes: isTv
-      ? 'MovieFlix TV 2.14.16 — Fixed Tamil audio visibility across Search, Languages and Player Audio Edition (including misspelled titles and older cards).'
-      : 'MovieFlix 2.14.16 — Fixed Tamil audio visibility across Search, Languages and Player Audio Edition (including misspelled titles and older cards).'
+      ? 'MovieFlix TV 2.14.17 — Ordered TV Home categories cleanly: Top 10 first, New Releases second, Movies in Tamil third, followed by all other categories, with improved compact TV screen framing.'
+      : 'MovieFlix 2.14.17 — Ordered TV Home categories cleanly: Top 10 first, New Releases second, Movies in Tamil third, followed by all other categories, with improved compact TV screen framing.'
   });
 });
 
