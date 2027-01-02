@@ -37,11 +37,31 @@ export default function TvHome({
     return Math.max(0, Math.min(r, Math.max(0, shelves.length - 1)));
   });
   const [colIdx, setColIdx] = useState(() => (initialFocus ? initialFocus.col : 0));
+  // Batch shelf mounting in 4-row slices with 45ms yields so low-GPU Android
+  // TV WebViews process D-pad keys smoothly without >5s ANR on cold boot.
+  const [mountedCount, setMountedCount] = useState(4);
   const rowColsRef = useRef({});
   const itemRefs = useRef({});
   const heroBtnRefs = useRef([]);
 
   const clampedRow = Math.max(0, Math.min(rowIdx, Math.max(0, shelves.length - 1)));
+  const neededShelves = Math.min(shelves.length, Math.max(4, clampedRow + 4));
+  useEffect(() => {
+    if (mountedCount < neededShelves) {
+      setMountedCount(neededShelves);
+      return undefined;
+    }
+    if (mountedCount >= shelves.length) return undefined;
+    const t = setTimeout(() => {
+      setMountedCount((n) => Math.min(shelves.length, n + 4));
+    }, 45);
+    return () => clearTimeout(t);
+  }, [mountedCount, neededShelves, shelves.length]);
+
+  const visibleShelves = useMemo(
+    () => (mountedCount >= shelves.length ? shelves : shelves.slice(0, mountedCount)),
+    [shelves, mountedCount]
+  );
   const activeShelf = shelves[clampedRow] || null;
   const maxColForShelf = (s) => (s ? s.items.length + (s.onSeeAll ? 1 : 0) - 1 : 0);
   const clampedCol = Math.max(0, Math.min(colIdx, Math.max(0, maxColForShelf(activeShelf))));
@@ -240,7 +260,7 @@ export default function TvHome({
 
       {/* Horizontal poster rails */}
       <div className="tvx-shelves">
-        {shelves.map((shelf, rIdx) => (
+        {visibleShelves.map((shelf, rIdx) => (
           <section key={shelf.id} className="tvx-shelf" aria-label={shelf.title}>
             <div className="tvx-shelf-head">
               <h2 className="tvx-shelf-title">
@@ -260,7 +280,7 @@ export default function TvHome({
                 const meta = shelf.isContinue && item.watchPct != null
                   ? item.watchPct + '% watched'
                   : getCardMetaLine(item);
-                const shouldEager = rIdx === 0 || (rIdx === 1 && cIdx < 8);
+                const shouldEager = rIdx === 0 || (rIdx <= 2 && cIdx < 8);
                 return (
                   <button
                     key={shelf.id + ':' + (item.id || cIdx)}

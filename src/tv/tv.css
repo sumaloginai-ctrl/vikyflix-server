@@ -1487,4 +1487,39 @@ html.tv-app-shell .pro-player-root .floating-menu .sub-action-pill:focus {
     width: clamp(118px, 12.2vw, 152px);
     height: clamp(177px, 18.3vw, 228px);
   }
+
+  .tvx-search {
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 20px;
+    padding: var(--tvx-pad-y) var(--tvx-pad-x) 36px;
+  }
+
+  .tvx-search-left {
+    gap: 10px;
+    top: 18px;
+  }
+
+  .tvx-search-query {
+    min-height: 46px;
+    padding: 8px 14px;
+    font-size: 1.05rem;
+  }
+
+  .tvx-kbd {
+    gap: 6px;
+  }
+
+  .tvx-kbd-row {
+    gap: 6px;
+  }
+
+  .tvx-key {
+    min-height: 44px;
+    font-size: 0.94rem;
+  }
+
+  .tvx-search-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 14px;
+  }
 }

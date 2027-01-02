@@ -16,7 +16,9 @@ const KBD_ROWS = [
   ['SPACE', 'DEL', 'CLEAR']
 ];
 const QUICK_PICKS = ['Action', 'Thriller', 'Comedy', 'Tamil', 'Telugu', 'Hindi', 'Korean', 'Horror'];
-const RES_COLS = 4;
+
+const getSearchCols = () =>
+  (typeof window !== 'undefined' && (window.innerWidth <= 1120 || window.innerHeight <= 640)) ? 3 : 4;
 
 /**
  * TvSearchView — Netflix/YouTube TV side-by-side search:
@@ -33,8 +35,9 @@ export default function TvSearchView({
 }) {
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [remoteResults, setRemoteResults] = useState([]);
+  const [remoteState, setRemoteState] = useState({ query: '', items: [] });
   const [searchingRemote, setSearchingRemote] = useState(false);
+  const [resCols, setResCols] = useState(getSearchCols);
   const [pane, setPane] = useState('kbd'); // 'kbd' | 'results' | 'picks'
   const [kRow, setKRow] = useState(0);
   const [kCol, setKCol] = useState(0);
@@ -50,27 +53,35 @@ export default function TvSearchView({
     return () => clearTimeout(t);
   }, [query]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncCols = () => setResCols(getSearchCols());
+    window.addEventListener('resize', syncCols);
+    return () => window.removeEventListener('resize', syncCols);
+  }, []);
+
   // Query the server's full 80k+ policy-filtered catalog + source so Android TV
   // can find every allowed title beyond its fast 6,000-title local browse cache.
   useEffect(() => {
     const q = debounced.trim();
     if (q.length < 2) {
-      setRemoteResults([]);
+      setRemoteState({ query: '', items: [] });
       setSearchingRemote(false);
       return undefined;
     }
     const ctl = new AbortController();
     let dead = false;
+    setRemoteState({ query: '', items: [] });
     setSearchingRemote(true);
     const t = setTimeout(() => {
       fetch(`${API_BASE}/api/moviebox/search?q=${encodeURIComponent(q)}`, { signal: ctl.signal })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (dead) return;
-          setRemoteResults(Array.isArray(d?.results) ? d.results : []);
+          setRemoteState({ query: q.toLowerCase(), items: Array.isArray(d?.results) ? d.results : [] });
         })
         .catch(() => {
-          if (!dead) setRemoteResults([]);
+          if (!dead) setRemoteState({ query: q.toLowerCase(), items: [] });
         })
         .finally(() => {
           if (!dead) setSearchingRemote(false);
@@ -101,6 +112,7 @@ export default function TvSearchView({
   const results = useMemo(() => {
     const parsed = parseSearchQuery(debounced);
     if (!parsed.q) return [];
+    const remoteResults = remoteState.query === parsed.q ? remoteState.items : [];
     const scored = [];
     const seen = new Set();
     for (let i = 0; i < index.length; i++) {
@@ -130,7 +142,7 @@ export default function TvSearchView({
     }
     scored.sort((a, b) => b.score - a.score);
     return dedupeSectionItems(scored.map((x) => x.item)).slice(0, 36);
-  }, [debounced, index, remoteResults]);
+  }, [debounced, index, remoteState]);
 
   useEffect(() => {
     setResIdx(0);
@@ -214,23 +226,23 @@ export default function TvSearchView({
       }
 
       // pane === 'results'
-      const col = resIdx % RES_COLS;
+      const col = resIdx % resCols;
       if (action === 'LEFT') {
         if (col > 0) setResIdx(resIdx - 1);
         else setPane('kbd');
         return true;
       }
       if (action === 'RIGHT') {
-        if (resIdx < results.length - 1 && col < RES_COLS - 1) setResIdx(resIdx + 1);
+        if (resIdx < results.length - 1 && col < resCols - 1) setResIdx(resIdx + 1);
         return true;
       }
       if (action === 'DOWN') {
-        if (resIdx + RES_COLS < results.length) setResIdx(resIdx + RES_COLS);
+        if (resIdx + resCols < results.length) setResIdx(resIdx + resCols);
         else if (resIdx < results.length - 1) setResIdx(results.length - 1);
         return true;
       }
       if (action === 'UP') {
-        if (resIdx >= RES_COLS) setResIdx(resIdx - RES_COLS);
+        if (resIdx >= resCols) setResIdx(resIdx - resCols);
         return true;
       }
       if (action === 'OK' && results[resIdx]) {
@@ -240,7 +252,7 @@ export default function TvSearchView({
       return false;
     };
     return registerKeyHandler(handler);
-  }, [registerKeyHandler, pane, kRow, kCol, resIdx, pickIdx, results, query, onOpenDetails, onRequestRail]);
+  }, [registerKeyHandler, pane, kRow, kCol, resIdx, resCols, pickIdx, results, query, onOpenDetails, onRequestRail]);
 
   return (
     <div className="tvx-search">
